@@ -3,10 +3,10 @@ import { styled } from "@linaria/react";
 
 import { ActionBar, type JobState } from "./components/ActionBar";
 import { PixelField } from "./components/PixelField";
-import { PlanPanel, type PlanSettings } from "./components/PlanPanel";
+import { MARGIN_RANGE, PlanPanel, type PlanSettings, TILE_RANGE, snapToRange } from "./components/PlanPanel";
 import { SourcePanel } from "./components/SourcePanel";
 import { TitleBar } from "./components/TitleBar";
-import { type FramePair, type Mode, type VideoInfo, initialFile, probeVideo, runJob } from "./ipc";
+import { type FramePair, type Mode, type VideoInfo, initialFile, probeVideo, runJob, setJobPaused } from "./ipc";
 import defaultSettings from "./default-settings.json";
 
 /** Above the pixel field. */
@@ -48,13 +48,15 @@ function loadSettings(): typeof DEFAULT_SETTINGS {
   try {
     const stored = localStorage.getItem(SETTINGS_KEY);
     // audioMs describes the loaded file, never a preference.
-    return stored ? { ...DEFAULT_SETTINGS, ...JSON.parse(stored), audioMs: 0 } : DEFAULT_SETTINGS;
+    const settings = stored ? { ...DEFAULT_SETTINGS, ...JSON.parse(stored), audioMs: 0 } : DEFAULT_SETTINGS;
+    // Values saved before the sliders may sit between their stops.
+    return { ...settings, tile: snapToRange(settings.tile, TILE_RANGE), margin: snapToRange(settings.margin, MARGIN_RANGE) };
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
 
-const IDLE_JOB: JobState = { running: false, mode: null, progress: null, result: null, error: null };
+const IDLE_JOB: JobState = { running: false, paused: false, mode: null, progress: null, result: null, error: null };
 
 function App() {
   const [file, setFile] = useState<string | null>(null);
@@ -95,7 +97,12 @@ function App() {
               audioMs: hint.audio_ms,
               ...(hint.seed ? { seed: hint.seed } : {}),
             }
-          : { audioMs: 0 }),
+          : {
+              audioMs: 0,
+              // An earlier scrambled file may have left values the sliders cannot show.
+              tile: snapToRange(current.tile, TILE_RANGE),
+              margin: snapToRange(current.margin, MARGIN_RANGE),
+            }),
       }));
     } catch (reason) {
       setProbeError(String(reason));
@@ -110,7 +117,7 @@ function App() {
 
   async function run(mode: Mode) {
     if (!file) return;
-    setJob({ running: true, mode, progress: null, result: null, error: null });
+    setJob({ running: true, paused: false, mode, progress: null, result: null, error: null });
     setLive(null);
     const inputIntro = (info?.hint?.intro_ms ?? 0) / 1000;
     setOutputOffset(mode === "scramble" ? (settings.intro ? INTRO_SECONDS : 0) : -inputIntro);
@@ -136,10 +143,15 @@ function App() {
         (progress) => setJob((current) => ({ ...current, progress })),
         setLive,
       );
-      setJob((current) => ({ ...current, running: false, result }));
+      setJob((current) => ({ ...current, running: false, paused: false, result }));
     } catch (reason) {
-      setJob((current) => ({ ...current, running: false, error: String(reason) }));
+      setJob((current) => ({ ...current, running: false, paused: false, error: String(reason) }));
     }
+  }
+
+  async function pause(paused: boolean) {
+    // Only reflect what the backend did: a job that just finished has nothing to pause.
+    if (await setJobPaused(paused)) setJob((current) => (current.running ? { ...current, paused } : current));
   }
 
   return (
@@ -155,12 +167,24 @@ function App() {
               error={probeError}
               job={{ running: job.running, mode: job.mode, output: job.result?.output ?? null, live }}
               outputOffset={outputOffset}
+              playParams={{
+                width: settings.width,
+                height: settings.height,
+                tile: settings.tile,
+                margin: settings.margin,
+                seed: settings.seed,
+                invert: settings.invert,
+                audioMirror: settings.audio,
+                audioMs: settings.audioMs,
+              }}
               onFile={onFile}
             />
           </SourceColumn>
           <SettingsColumn>
             <PlanPanel
               settings={settings}
+              hasFile={Boolean(info)}
+              locked={Boolean(info?.hint)}
               onChange={(next) => setSettings((current) => ({ ...current, ...next }))}
             />
           </SettingsColumn>
@@ -171,6 +195,7 @@ function App() {
           canRun={Boolean(file && info)}
           job={job}
           onRun={run}
+          onPause={pause}
         />
       </Frame>
     </>

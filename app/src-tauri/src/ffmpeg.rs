@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -883,20 +883,52 @@ fn f32_to_pcm(samples: &[f32]) -> impl Iterator<Item = u8> + '_ {
         .flat_map(|&s| ((s * 32768.0).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes())
 }
 
+/// Pauses a running job between frames. While paused the job stops reading
+/// the decoder, which then blocks on its full pipe, and the encoder waits for
+/// input: both ffmpeg processes stay alive but idle, and resuming carries on
+/// from the same frame.
+#[derive(Debug, Default)]
+pub struct JobControl {
+    paused: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl JobControl {
+    pub fn set_paused(&self, paused: bool) {
+        *self.paused.lock().unwrap_or_else(|e| e.into_inner()) = paused;
+        self.changed.notify_all();
+    }
+
+    pub fn is_paused(&self) -> bool {
+        *self.paused.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Returns at once unless paused, then when resumed.
+    fn wait_while_paused(&self) {
+        let paused = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        drop(
+            self.changed
+                .wait_while(paused, |paused| *paused)
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+    }
+}
+
 /// Runs one scramble or restore job to completion, reporting progress as frames go through.
 pub fn run_job(
     tools: &Tools,
     params: &JobParams,
     on_progress: impl FnMut(Progress),
 ) -> Result<JobResult, String> {
-    run_job_with_preview(tools, params, on_progress, |_| {})
+    run_job_with_preview(tools, params, &JobControl::default(), on_progress, |_| {})
 }
 
-/// [`run_job`], also handing `on_preview` a [`preview::pair`] of the input and
-/// output frames about every [`PREVIEW_INTERVAL`].
+/// [`run_job`] that `control` can pause, also handing `on_preview` a
+/// [`preview::pair`] of the input and output frames about every [`PREVIEW_INTERVAL`].
 pub fn run_job_with_preview(
     tools: &Tools,
     params: &JobParams,
+    control: &JobControl,
     mut on_progress: impl FnMut(Progress),
     mut on_preview: impl FnMut(Vec<u8>),
 ) -> Result<JobResult, String> {
@@ -1130,7 +1162,10 @@ pub fn run_job_with_preview(
                     .map_err(|e| format!("写入编码器失败: {e}"))?;
             }
         }
-        while read_frame(&mut frames_in, &mut input).map_err(|e| format!("读取帧失败: {e}"))? {
+        while {
+            control.wait_while_paused();
+            read_frame(&mut frames_in, &mut input).map_err(|e| format!("读取帧失败: {e}"))?
+        } {
             // The intro carries no picture; drop it on restore.
             if params.mode == Mode::Restore && skipped < intro_frames {
                 skipped += 1;
@@ -1279,7 +1314,31 @@ fn read_frame(reader: &mut impl Read, frame: &mut [u8]) -> std::io::Result<bool>
 
 #[cfg(test)]
 mod tests {
-    use super::{JobParams, parse_hint};
+    use super::{JobControl, JobParams, parse_hint};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn a_paused_job_waits_until_resumed() {
+        let control = Arc::new(JobControl::default());
+        control.wait_while_paused(); // not paused: returns at once
+        control.set_paused(true);
+        assert!(control.is_paused());
+        let passed = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let (control, passed) = (control.clone(), passed.clone());
+            std::thread::spawn(move || {
+                control.wait_while_paused();
+                passed.store(true, Ordering::SeqCst);
+            })
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!passed.load(Ordering::SeqCst), "must not pass a pause");
+        control.set_paused(false);
+        worker.join().unwrap();
+        assert!(passed.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn inversion_hints_are_optional_and_strictly_boolean() {

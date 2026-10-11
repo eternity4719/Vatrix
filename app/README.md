@@ -23,10 +23,25 @@ npx tauri build      # 打包安装程序
 
 ## 功能
 
-拖入或选择一个视频 → 调 tile / margin / seed / 反色 → 选输出目录（留空放在视频旁边）→ 加密或解密。
-默认 tile 32、margin 0：碎片比 40 更碎；1280 / 1920 / 2560 能整除，720 / 1080 不能，1920×1080 要在底部补 8 行、按 1920×1088 上传
-（解密时裁掉）。想让常见分辨率都不补边就用 40（720、1080、1280、1920 的最大公约数）。margin 0 的代价是 tile 边缘有淡淡接缝。
-每一步都有反馈：探测到的分辨率、帧率、时长；参数不合法时的提示（分块细节不展示，用户用不上）；逐帧进度。
+拖入或选择一个视频 → 调 tile / margin / seed / 反色 → 选输出目录（留空放在视频旁边）→ 加密或解密，或直接在应用里还原播放。
+tile 和 margin 是滑块：tile 16–256、步长 16，margin 0–32、步长 4，每个滑块下写着它的作用；这些值全都满足核心库的要求（偶数，
+margin ≤ 98），以前存下的其他值载入时就近取整。默认 tile 32、margin 0：1280 / 1920 / 2560 能整除，720 / 1080 不能，
+1920×1080 要在底部补 8 行、按 1920×1088 上传（解密时裁掉）。margin 0 的代价是 tile 边缘有淡淡接缝；
+margin 越大接缝越少，但上传画面按 (tile+2·margin)/tile 放大，平台会把超出档位的画面缩小、码率也被摊薄，还原出来反而更糊。
+滑块下方的信息栏显示载入的视频会被切成几列几行、一共多少格；补边或 margin 让上传尺寸变大时一并写出来
+（tile 256 时 1080p 要补到 2048×1280，margin 32 会让画面成倍变大）。
+载入的是加密文件时，tile 和 margin 取自它的片头 / 标签并锁定（旧文件可能是 40 这种滑块上没有的值），解密和播放都按它来。
+每一步都有反馈：探测到的分辨率、帧率、时长；参数不合法时的提示；逐帧进度。
+加密或解密进行中可以**暂停**：后端在帧与帧之间停下不再读解码器，两个 ffmpeg 进程阻塞在管道上、不占 CPU/GPU，
+继续时从同一帧接着处理（`JobControl`）；暂停只作用于逐帧阶段，开头的音频处理跑完才会停住。
+
+**应用内还原播放**：视频区右上角切到「还原播放」（普通视频是「播放」）。文件经 Tauri 的 asset 协议流式读取
+（支持 Range，可拖动进度）；只有载入过的文件会被加入 asset 协议的允许范围（`allow_playback`），配置里的 scope 为空。
+asset 协议的响应带 `Access-Control-Allow-Origin`，`<video crossOrigin>` 的画面可以交给 WebGL、声音可以接进 Web Audio。
+画面用浏览器脚本同一份 WebGL 还原器（`viewer/vatrix.js`），声音用同一份实时频谱翻转（`userscript/src/audio.js`），
+两者经 Vite 别名 `@vatrix/viewer`、`@vatrix/audio` 直接从仓库引用。片头那一秒按原样显示；「还原：开 / 关」切换还原与原始画面；
+空格播放 / 暂停，← / → 跳 5 秒，支持全屏。旧格式的分块倒放音频没法实时还原，会提示改用「解密还原」导出；
+WebView 不认的编码（例如 WebView2 上没有扩展时的 HEVC）同样提示先导出。
 预览下方的时间轴可以拖到任意一秒看那一帧（ffmpeg 截帧，拖动时只取最新位置，不排队）。
 加密或解密进行中，预览变成上下对照：上面是当前读入的帧，下面是刚写出的帧，后端每约 100 ms 推一对
 480 px 的 RGBA 小图（二进制 Channel，见 `src-tauri/src/preview.rs`）；竖屏视频改为左右排列，两张图更大。
@@ -34,7 +49,7 @@ npx tauri build      # 打包安装程序
 
 界面：窗口不用系统边框，标题栏由应用自己绘制（拖动、双击最大化、最小化 / 最大化 / 关闭，需要
 `capabilities/default.json` 里的 `core:window:allow-minimize` 等四项权限）。左栏是视频（空时整栏都是拖放区），
-右栏是一张"编码参数"卡片：tile、margin、seed 和逐行排列的开关，开关**默认全开**；原始尺寸只取自文件，不可改。
+右栏是一张"编码参数"卡片：tile 与 margin 滑块、切分信息栏、seed 和逐行排列的开关，开关**默认全开**；原始尺寸只取自文件，不可改。
 底栏一行是"输出到："、限宽的路径框和按钮，然后是进度与结果、两个操作按钮。背景是一层缓慢上飘的像素小方块
 （每帧按亚像素位置绘制，窗口隐藏时暂停，系统要求减少动效时静止），空拖放区的网格向右下漂移（transform 动画）。
 所有状态变化都有过渡：按钮 hover 只改可插值的属性；开关的方块翻滚半圈过去，底色从左往右展开。
@@ -88,9 +103,11 @@ ffmpeg 的查找顺序：`VATRIX_FFMPEG_DIR` → 可执行文件旁边 → 开�
 - `src/App.tsx` — 状态与流程
 - `src/global.css` — 设计变量（颜色、圆角、字体）与全局基础样式
 - `src/components/TitleBar.tsx` — 自绘标题栏与窗口按钮
-- `src/components/SourcePanel.tsx` — 拖放区、文件信息、可拖动时间轴与输入 / 输出对照（Tauri 原生拖放 + 文件对话框）
+- `src/components/SourcePanel.tsx` — 拖放区、文件信息、可拖动时间轴与输入 / 输出对照（Tauri 原生拖放 + 文件对话框），以及「画面预览 / 播放」切换
+- `src/components/Player.tsx` — 应用内播放器：asset 协议流式读取，WebGL 实时还原画面、AudioWorklet 实时还原声音，自带进度、音量、全屏
+- `src/vatrix-modules.d.ts` — 播放器从仓库引用的浏览器模块（`viewer/vatrix.js`、`userscript/src/audio.js`）的类型声明
 - `src/components/PixelField.tsx` — 背景的像素动画
-- `src/components/PlanPanel.tsx` — "编码参数"卡片：tile / margin / seed、各开关与分块预览
+- `src/components/PlanPanel.tsx` — "编码参数"卡片：tile / margin 滑块与切分信息栏、seed、各开关
 - `src/components/ActionBar.tsx` — 输出位置、进度与结果、加密 / 解密按钮
 - `src/components/ui.tsx` — 共用的 Linaria 基础组件：卡片、输入框、步进器、开关、按钮、徽章、进度条
 - `src/ipc.ts` — Tauri 命令的类型化封装

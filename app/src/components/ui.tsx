@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
 import { styled } from "@linaria/react";
 
 /** A raised block on the page background; rises into place when it mounts. */
@@ -105,104 +105,156 @@ export const Row = styled.div`
   align-items: flex-end;
 `;
 
-const StepperBox = styled.div`
+const SliderBlock = styled.div`
   display: flex;
-  height: 34px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-s);
-  background: var(--well);
-  box-shadow: var(--well-shadow);
-  overflow: hidden;
-  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+  flex-direction: column;
+  gap: 8px;
 
-  &:hover {
-    border-color: var(--border-hover);
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
   }
 
-  &:focus-within {
-    border-color: var(--accent);
-    box-shadow: var(--well-shadow), 0 0 0 3px var(--accent-soft);
+  .name {
+    font-size: 14px;
+    color: var(--text);
+  }
+
+  .value {
+    min-width: 56px;
+    padding: 1px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-s);
+    background: var(--well);
+    box-shadow: var(--well-shadow);
+    color: #bae6fd;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    transition: color 200ms var(--ease);
   }
 
   input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
+    appearance: none;
+    width: 100%;
+    height: 20px;
+    margin: 0;
     background: transparent;
-    text-align: center;
-    font-size: 14px;
-    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+
+  input::-webkit-slider-runnable-track {
+    height: 4px;
+    background:
+      linear-gradient(90deg, #22d3ee, #3b82f6) 0 0 / var(--fill) 100% no-repeat,
+      var(--well);
+    box-shadow: var(--well-shadow);
+  }
+
+  /* The thumb is one tile. */
+  input::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    background: #f2f7ff;
+    box-shadow: 0 0 0 1px rgba(8, 47, 73, 0.6), 0 0 8px rgba(56, 189, 248, 0.45);
+    transition: scale 260ms var(--spring), box-shadow 220ms var(--ease);
+  }
+
+  input:hover::-webkit-slider-thumb,
+  input:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 1px rgba(8, 47, 73, 0.6), 0 0 14px rgba(56, 189, 248, 0.95);
+  }
+
+  input:active::-webkit-slider-thumb {
+    scale: 1.25;
   }
 
   input:focus-visible {
     box-shadow: none;
   }
 
-  input::-webkit-inner-spin-button,
-  input::-webkit-outer-spin-button {
-    -webkit-appearance: none;
+  .scale {
+    display: flex;
+    justify-content: space-between;
+    margin-top: -4px;
+    font-size: 11px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .description {
     margin: 0;
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--text-3);
   }
 
-  button {
-    width: 32px;
-    border: 0;
-    background-color: var(--raised);
-    background-image: var(--sheen);
-    box-shadow: var(--highlight);
-    color: var(--text-2);
-    font-size: 16px;
-    line-height: 1;
-    cursor: pointer;
-    transition: background-color 200ms var(--ease), color 200ms var(--ease);
-  }
-
-  button:hover:not(:disabled) {
-    background-color: var(--raised-hover);
-    color: var(--accent);
-  }
-
-  button:active:not(:disabled) {
-    background: var(--accent-soft);
-  }
-
-  button:disabled {
-    opacity: 0.35;
+  &[data-disabled="true"] input {
+    opacity: 0.4;
     cursor: default;
+  }
+
+  &[data-disabled="true"] .value {
+    color: var(--text-2);
   }
 `;
 
-/** Number input with − / + buttons that move by `step` and stay at or above `min`. */
-export function Stepper({
-  value,
-  onChange,
-  step = 1,
-  min = 0,
+/**
+ * A setting picked on a fixed grid of values: name and current value on top,
+ * the track, its range underneath and what the setting does below that.
+ */
+export function Slider({
   label,
+  value,
+  min,
+  max,
+  step,
+  unit = "",
+  description,
+  disabled = false,
+  onChange,
 }: {
-  value: number;
-  onChange: (value: number) => void;
-  step?: number;
-  min?: number;
   label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  description?: ReactNode;
+  disabled?: boolean;
+  onChange: (value: number) => void;
 }) {
+  const fill = `${((Math.min(Math.max(value, min), max) - min) / (max - min)) * 100}%`;
   return (
-    <StepperBox>
-      <button type="button" aria-label={`${label} 减 ${step}`} disabled={value - step < min} onClick={() => onChange(value - step)}>
-        −
-      </button>
+    <SliderBlock data-disabled={disabled}>
+      <div className="head">
+        <span className="name">{label}</span>
+        <span className="value">
+          {value}
+          {unit}
+        </span>
+      </div>
       <input
-        type="number"
+        type="range"
         aria-label={label}
         min={min}
+        max={max}
         step={step}
         value={value}
+        disabled={disabled}
+        style={{ "--fill": fill } as CSSProperties}
         onChange={(e) => onChange(Number(e.currentTarget.value))}
       />
-      <button type="button" aria-label={`${label} 加 ${step}`} onClick={() => onChange(value + step)}>
-        +
-      </button>
-    </StepperBox>
+      <div className="scale" aria-hidden="true">
+        <span>{min}</span>
+        <span>{max}</span>
+      </div>
+      {description && <p className="description">{description}</p>}
+    </SliderBlock>
   );
 }
 
@@ -571,12 +623,19 @@ const Track = styled.div`
       repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.18) 0 6px, transparent 6px 12px),
       linear-gradient(135deg, var(--violet) 0%, var(--accent-3) 100%);
   }
+
+  /* Paused: the stripes stop and the colour dims, so it reads as held, not stuck. */
+  &[data-paused="true"] div {
+    animation-play-state: paused;
+    filter: saturate(0.35) brightness(0.85);
+    transition: width 200ms var(--ease), filter 300ms var(--ease);
+  }
 `;
 
 /** Moving stripes while work is in progress. */
-export function ProgressBar({ ratio, tone = "accent" }: { ratio: number; tone?: "accent" | "violet" }) {
+export function ProgressBar({ ratio, tone = "accent", paused = false }: { ratio: number; tone?: "accent" | "violet"; paused?: boolean }) {
   return (
-    <Track role="progressbar" data-tone={tone} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)}>
+    <Track role="progressbar" data-tone={tone} data-paused={paused} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)}>
       <div style={{ width: `${Math.round(ratio * 100)}%` }} />
     </Track>
   );

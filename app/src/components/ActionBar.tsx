@@ -7,6 +7,8 @@ import { Button, ProgressBar } from "./ui";
 
 export interface JobState {
   running: boolean;
+  /** Held between frames; the ffmpeg processes idle until resumed. */
+  paused: boolean;
   mode: Mode | null;
   progress: Progress | null;
   result: JobResult | null;
@@ -155,10 +157,11 @@ interface Props {
   canRun: boolean;
   job: JobState;
   onRun: (mode: Mode) => void;
+  onPause: (paused: boolean) => void;
 }
 
 /** Where results go, how the current job is doing, and the two things the app does. */
-export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun }: Props) {
+export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause }: Props) {
   async function pickDir() {
     const chosen = await open({ directory: true, multiple: false, defaultPath: outputDir || undefined });
     if (typeof chosen === "string") onOutputDir(chosen);
@@ -176,11 +179,11 @@ export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun }: Props)
       <>
         <div className="line">
           <span className="text">
-            {verb}中… {total ? `${done} / ${total} 帧` : "准备中"}
+            {job.paused ? "已暂停" : `${verb}中…`} {total ? `${done} / ${total} 帧` : "准备中"}
           </span>
           <span className="percent">{Math.round(ratio * 100)}%</span>
         </div>
-        <ProgressBar ratio={ratio} tone={job.mode === "restore" ? "violet" : "accent"} />
+        <ProgressBar ratio={ratio} tone={job.mode === "restore" ? "violet" : "accent"} paused={job.paused} />
       </>
     );
   } else if (job.error) {
@@ -225,6 +228,11 @@ export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun }: Props)
       </Output>
       <Status aria-live="polite">{status}</Status>
       <Actions>
+        {busy && (
+          <Button size="large" onClick={() => onPause(!job.paused)}>
+            {job.paused ? "继续" : "暂停"}
+          </Button>
+        )}
         <Button variant="violet" size="large" disabled={!canRun || busy} onClick={() => onRun("restore")}>
           解密还原
         </Button>

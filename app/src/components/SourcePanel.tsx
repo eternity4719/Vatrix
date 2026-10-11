@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { styled } from "@linaria/react";
 
 import { type FramePair, type Mode, type VideoInfo, snapshotUrl } from "../ipc";
+import { type PlayParams, Player } from "./Player";
 import { Badge, Button, Card, Note } from "./ui";
 
 const VIDEO_EXTENSIONS = ["mp4", "mkv", "mov", "webm", "m4v"];
@@ -296,8 +297,61 @@ interface Props {
   job: JobView;
   /** Seconds the output's timeline runs ahead of (+) or behind (−) the input's: the intro. */
   outputOffset: number;
+  /** What the player restores with: the current settings. */
+  playParams: PlayParams;
   onFile: (path: string) => void;
 }
+
+/** The frame preview: the stage and its timeline. */
+const Pane = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+
+  &[hidden] {
+    display: none;
+  }
+`;
+
+/** Frames at a chosen second, or the file playing. */
+const ViewSwitch = styled.div`
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+
+  button {
+    height: 26px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-s);
+    background-color: transparent;
+    color: var(--text-3);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background-color 200ms var(--ease), color 200ms var(--ease), box-shadow 200ms var(--ease);
+  }
+
+  button:hover:not(:disabled) {
+    color: var(--text);
+  }
+
+  button[aria-pressed="true"] {
+    background-color: var(--raised-hover);
+    box-shadow: var(--highlight);
+    color: #fff;
+  }
+
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+`;
 
 function clock(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
@@ -386,9 +440,12 @@ function LiveCanvas({ image }: { image: ImageData }) {
 }
 
 /** The video being worked on: a drop target while empty, then its details and live or scrubbable frames. */
-export function SourcePanel({ file, info, error, job, outputOffset, onFile }: Props) {
+export function SourcePanel({ file, info, error, job, outputOffset, playParams, onFile }: Props) {
   const [dragging, setDragging] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [view, setView] = useState<"frames" | "play">("frames");
+  // A running job shows its live frames instead.
+  const playing = view === "play" && !job.running && Boolean(info);
   const duration = info?.duration ?? 0;
 
   // A new file opens at its middle, like the old single snapshot did.
@@ -455,6 +512,14 @@ export function SourcePanel({ file, info, error, job, outputOffset, onFile }: Pr
             {file}
           </div>
         </div>
+        <ViewSwitch role="group" aria-label="显示方式">
+          <button type="button" aria-pressed={!playing} onClick={() => setView("frames")} disabled={job.running}>
+            画面预览
+          </button>
+          <button type="button" aria-pressed={playing} onClick={() => setView("play")} disabled={job.running || !info}>
+            {info?.hint ? "还原播放" : "播放"}
+          </button>
+        </ViewSwitch>
         <Button variant="ghost" size="small" onClick={pick} disabled={job.running}>
           更换视频
         </Button>
@@ -474,6 +539,11 @@ export function SourcePanel({ file, info, error, job, outputOffset, onFile }: Pr
       )}
       {error && <Note data-tone="error">{error}</Note>}
 
+      {playing && file && info && (
+        <Player key={file} path={file} info={info} params={playParams} restoreByDefault={Boolean(info.hint)} />
+      )}
+      {/* Hidden, not unmounted, while playing: the stage's ResizeObserver stays attached. */}
+      <Pane hidden={playing}>
       <Stage ref={stageRef} data-layout={paired ? layout : "column"}>
         {job.running ? (
           <>
@@ -520,6 +590,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, onFile }: Pr
           </span>
         </Timeline>
       )}
+      </Pane>
     </Loaded>
   );
 }

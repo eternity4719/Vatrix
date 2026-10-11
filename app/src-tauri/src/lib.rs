@@ -6,11 +6,18 @@ pub mod ffmpeg;
 pub mod intro;
 pub mod preview;
 
+use std::sync::{Arc, Mutex};
+
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody, Response};
+use tauri::{AppHandle, Manager, State};
 use vatrix_core::{Yuv420Layout, Yuv420Plan, seeded_permutation};
 
-use ffmpeg::{JobParams, JobResult, Progress, Tools, VideoInfo, WorkSize};
+use ffmpeg::{JobControl, JobParams, JobResult, Progress, Tools, VideoInfo, WorkSize};
+
+/// The running job's pause switch, if a job is running.
+#[derive(Default)]
+struct ActiveJob(Mutex<Option<Arc<JobControl>>>);
 
 /// The hardware encoder jobs use with "GPU" on, so the UI can name it up front.
 #[derive(Debug, Serialize)]
@@ -103,14 +110,18 @@ fn initial_file() -> Option<String> {
 /// the job runs on a blocking thread; the result is the output path.
 #[tauri::command]
 async fn run_job(
+    active: State<'_, ActiveJob>,
     params: JobParams,
     on_progress: Channel<Progress>,
     on_preview: Channel<InvokeResponseBody>,
 ) -> Result<JobResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let control = Arc::new(JobControl::default());
+    *active.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(control.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || {
         ffmpeg::run_job_with_preview(
             &Tools::locate()?,
             &params,
+            &control,
             |progress| {
                 let _ = on_progress.send(progress);
             },
@@ -121,12 +132,36 @@ async fn run_job(
         )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string());
+    *active.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    result?
+}
+
+/// Pauses or resumes the running job between frames. False when no job runs.
+#[tauri::command]
+fn set_job_paused(active: State<'_, ActiveJob>, paused: bool) -> bool {
+    match active.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(control) => {
+            control.set_paused(paused);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Lets the webview stream this one file over the asset protocol, so the
+/// player can show it. Nothing else on disk becomes readable.
+#[tauri::command]
+fn allow_playback(app: AppHandle, path: String) -> Result<(), String> {
+    app.asset_protocol_scope()
+        .allow_file(&path)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(ActiveJob::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -135,6 +170,8 @@ pub fn run() {
             probe_video,
             snapshot,
             run_job,
+            set_job_paused,
+            allow_playback,
             hardware_encoder
         ])
         .run(tauri::generate_context!())

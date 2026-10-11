@@ -1,5 +1,5 @@
 // Typed wrappers around the Tauri commands in src-tauri/src/lib.rs.
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export interface PlanParams {
   width: number;
@@ -157,6 +157,22 @@ export function runJob(
   const preview = new Channel<ArrayBuffer>();
   preview.onmessage = (buffer) => onPreview(parseFramePair(buffer));
   return invoke<JobResult>("run_job", { params, onProgress: progress, onPreview: preview });
+}
+
+/** Pauses or resumes the running job between frames; false when none is running. */
+export function setJobPaused(paused: boolean): Promise<boolean> {
+  return invoke<boolean>("set_job_paused", { paused });
+}
+
+/**
+ * A URL the webview can stream `path` from, Range requests and all. Only
+ * files passed through here are readable over the asset protocol, and its
+ * responses carry CORS headers, so a crossOrigin video stays usable by
+ * WebGL and Web Audio.
+ */
+export async function playbackUrl(path: string): Promise<string> {
+  await invoke("allow_playback", { path });
+  return convertFileSrc(path);
 }
 
 /** A blob URL for one frame of `path`; revoke it when done. */

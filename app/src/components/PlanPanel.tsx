@@ -1,7 +1,69 @@
 import { useEffect, useState } from "react";
+import { styled } from "@linaria/react";
 
-import { type EncoderInfo, hardwareEncoder, planPreview } from "../ipc";
-import { Badge, Card, CardTitle, Field, Input, Label, Note, Row, Stepper, Switch } from "./ui";
+import { type EncoderInfo, type PlanPreview, hardwareEncoder, planPreview } from "../ipc";
+import { Badge, Card, CardTitle, Field, Input, Label, Note, Slider, Switch } from "./ui";
+
+/** The values the sliders offer; every one of them is valid for the core (even, margin ≤ 98). */
+export const TILE_RANGE = { min: 16, max: 256, step: 16 };
+export const MARGIN_RANGE = { min: 0, max: 32, step: 4 };
+
+/** The nearest value a slider can show, for settings saved before the sliders existed. */
+export function snapToRange(value: number, { min, max, step }: { min: number; max: number; step: number }): number {
+  return Math.min(max, Math.max(min, min + Math.round((value - min) / step) * step));
+}
+
+/** How the grid falls on the loaded video: the count of cells, and the upload size when it differs. */
+const GridInfo = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-left: 2px solid;
+  border-image: var(--accent-grad) 1;
+  background: linear-gradient(90deg, var(--accent-soft), rgba(99, 102, 241, 0.05) 70%, transparent);
+  animation: vx-fade 240ms var(--ease);
+
+  .count {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+
+  .count b {
+    margin: 0 2px;
+    font-size: 17px;
+    font-weight: 600;
+    color: #bae6fd;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .extra {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+`;
+
+function GridSummary({ preview, width, height, margin }: { preview: PlanPreview; width: number; height: number; margin: number }) {
+  const resized = preview.upload_width !== width || preview.upload_height !== height;
+  const padded = preview.work.pad_right > 0 || preview.work.pad_bottom > 0;
+  const why = [padded && "补边", margin > 0 && "margin"].filter(Boolean).join("与");
+  return (
+    <GridInfo key={`${preview.columns}x${preview.rows}-${preview.upload_width}`}>
+      <span className="count">
+        视频会被切成
+        <b>
+          {preview.columns} × {preview.rows}
+        </b>
+        = <b>{preview.tile_count.toLocaleString()}</b> 格
+      </span>
+      {resized && (
+        <span className="extra">
+          {why}后上传 {preview.upload_width} × {preview.upload_height}（原视频 {width} × {height}）
+        </span>
+      )}
+    </GridInfo>
+  );
+}
 
 export interface PlanSettings {
   /** The source size, always taken from the loaded file. */
@@ -26,11 +88,15 @@ export interface PlanSettings {
 interface Props {
   settings: PlanSettings;
   onChange: (settings: PlanSettings) => void;
+  /** A video is loaded, so its size gives the grid real meaning. */
+  hasFile: boolean;
+  /** The loaded file is scrambled and carries its own tile and margin, which must not change. */
+  locked: boolean;
 }
 
 /** Every setting that decides how a video is scrambled, in one list. */
-export function PlanPanel({ settings, onChange }: Props) {
-  // The grid itself is none of the viewer's business; only a setting the core rejects is shown.
+export function PlanPanel({ settings, onChange, hasFile, locked }: Props) {
+  const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // undefined while detecting, null when no hardware encoder initialises.
   const [encoder, setEncoder] = useState<EncoderInfo | null | undefined>(undefined);
@@ -54,11 +120,15 @@ export function PlanPanel({ settings, onChange }: Props) {
   useEffect(() => {
     let cancelled = false;
     planPreview({ width, height, tile, margin })
-      .then(() => {
-        if (!cancelled) setError(null);
+      .then((result) => {
+        if (cancelled) return;
+        setPreview(result);
+        setError(null);
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(String(reason));
+        if (cancelled) return;
+        setPreview(null);
+        setError(String(reason));
       });
     return () => {
       cancelled = true;
@@ -68,17 +138,32 @@ export function PlanPanel({ settings, onChange }: Props) {
   return (
     <Card>
       <CardTitle>编码参数</CardTitle>
-      <Row>
-        <Field as="div">
-          <Label>tile（偶数）</Label>
-          <Stepper label="tile" value={tile} step={2} min={2} onChange={(value) => set({ tile: value })} />
-        </Field>
-        <Field as="div">
-          <Label>margin（偶数）</Label>
-          <Stepper label="margin" value={margin} step={2} onChange={(value) => set({ margin: value })} />
-        </Field>
-      </Row>
-      {error && <Note data-tone="error">{error}</Note>}
+      <Slider
+        label="tile · 方块边长"
+        unit=" px"
+        value={tile}
+        {...TILE_RANGE}
+        disabled={locked}
+        onChange={(value) => set({ tile: value })}
+        description="画面被切成的方块的边长。越小打乱得越碎，越认不出原画面；但方块边缘越多，平台转码后的接缝也越明显。"
+      />
+      <Slider
+        label="margin · 方块护边"
+        unit=" px"
+        value={margin}
+        {...MARGIN_RANGE}
+        disabled={locked}
+        onChange={(value) => set({ margin: value })}
+        description="每个方块四周多带的一圈像素，用来吸收平台转码在方块边缘造成的接缝。越大接缝越少，但上传的画面也越大：平台会把超出清晰度档位的画面缩小、码率也被摊薄，还原出来反而更糊。0 表示不加。"
+      />
+      {locked && <Note data-tone="muted">tile 和 margin 取自这个加密文件，解密和播放都按它来，不能修改。</Note>}
+      {error ? (
+        <Note data-tone="error">{error}</Note>
+      ) : hasFile && preview ? (
+        <GridSummary preview={preview} width={width} height={height} margin={margin} />
+      ) : (
+        !hasFile && <Note data-tone="muted">载入视频后，这里会显示它被切成多少格。</Note>
+      )}
       <Field>
         <Label>seed（数字或任意文字）</Label>
         <Input type="text" spellCheck={false} value={settings.seed} onChange={(e) => set({ seed: e.currentTarget.value })} />
