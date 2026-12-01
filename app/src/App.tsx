@@ -9,6 +9,8 @@ import { TitleBar } from "./components/TitleBar";
 import { type FramePair, type Mode, type VideoInfo, cancelJob, initialFile, probeVideo, runJob, setJobPaused } from "./ipc";
 import defaultSettings from "./default-settings.json";
 import { shareText } from "@vatrix/settings";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ask } from "@tauri-apps/plugin-dialog";
 
 /** Above the pixel field. */
 const Frame = styled.div`
@@ -77,6 +79,36 @@ function App() {
   ownSeed.current = settings.seed;
   const [job, setJob] = useState<JobState>(IDLE_JOB);
   const cancelling = useRef(false);
+  // Read by the close handler, which is registered once.
+  const running = useRef(false);
+  running.current = job.running;
+  // Settles once the running job has stopped and cleaned up after itself.
+  const jobSettled = useRef<Promise<void>>(Promise.resolve());
+
+  // Closing mid-job would kill ffmpeg without cleaning up (a .part next to the
+  // video, scratch audio in TEMP): ask, then cancel and wait before closing.
+  useEffect(() => {
+    const window = getCurrentWindow();
+    const unlisten = window.onCloseRequested(async (event) => {
+      if (!running.current) return;
+      event.preventDefault();
+      const leave = await ask("任务还在进行。关闭会取消它，已经处理的部分不会保留。", {
+        title: "关闭 Vatrix？",
+        kind: "warning",
+        okLabel: "取消任务并关闭",
+        cancelLabel: "继续任务",
+      });
+      if (!leave) return;
+      cancelling.current = true;
+      await cancelJob();
+      await jobSettled.current;
+      await window.destroy();
+    });
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+  }, []);
+
   // The plan the last job ran with; settings may change while it runs or after.
   const [jobPlan, setJobPlan] = useState<PlanSettings | null>(null);
   const [live, setLive] = useState<FramePair | null>(null);
@@ -141,7 +173,7 @@ function App() {
     const inputIntro = (info?.hint?.intro_ms ?? 0) / 1000;
     setOutputOffset(mode === "scramble" ? (plan.intro ? INTRO_SECONDS : 0) : -inputIntro);
     try {
-      const result = await runJob(
+      const pending = runJob(
         {
           input: file,
           outputDir: settings.outputDir,
@@ -162,6 +194,11 @@ function App() {
         (progress) => setJob((current) => ({ ...current, progress })),
         setLive,
       );
+      jobSettled.current = pending.then(
+        () => {},
+        () => {},
+      );
+      const result = await pending;
       setJob((current) => ({ ...current, running: false, paused: false, result }));
     } catch (reason) {
       // A job the user stopped ends in an error too; it is not a failure.
