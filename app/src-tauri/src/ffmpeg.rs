@@ -262,6 +262,53 @@ pub struct WorkSize {
     pub pad_bottom: usize,
 }
 
+/// Largest source side accepted: 8K.
+const MAX_SOURCE_SIDE: usize = 8192;
+/// Largest side of the scrambled frame.
+const MAX_UPLOAD_SIDE: usize = 16384;
+/// Largest scrambled frame: about 200 MB per yuv420p buffer. Room for every
+/// slider setting on 4K except the widest margins on the smallest tiles.
+const MAX_UPLOAD_PIXELS: usize = 16384 * 8192;
+/// Most tiles in one frame; the plan keeps several tables of this length.
+const MAX_TILES: usize = 1 << 20;
+
+/// Rejects geometry too large to allocate, before any buffer is sized from it.
+/// The values may come from someone else's file (metadata tag or intro QR
+/// code), and an absurd one would otherwise abort the app on allocation.
+pub fn check_geometry(
+    width: usize,
+    height: usize,
+    tile: usize,
+    margin: usize,
+) -> Result<(), String> {
+    if !(1..=MAX_SOURCE_SIDE).contains(&width) || !(1..=MAX_SOURCE_SIDE).contains(&height) {
+        return Err(format!(
+            "视频尺寸 {width}×{height} 超出范围（每边最大 {MAX_SOURCE_SIDE}）"
+        ));
+    }
+    if !(1..=MAX_UPLOAD_SIDE).contains(&tile) {
+        return Err(format!("分块大小 {tile} 超出范围"));
+    }
+    let work = fit(width, height, tile);
+    let (columns, rows) = (work.width / tile, work.height / tile);
+    let block = margin.checked_mul(2).and_then(|m| m.checked_add(tile));
+    let upload = block.and_then(|b| Some((columns.checked_mul(b)?, rows.checked_mul(b)?)));
+    let too_large = || format!("分块 {tile}、边距 {margin} 打乱后的画面太大");
+    let (upload_width, upload_height) = upload.ok_or_else(too_large)?;
+    if upload_width > MAX_UPLOAD_SIDE
+        || upload_height > MAX_UPLOAD_SIDE
+        || upload_width * upload_height > MAX_UPLOAD_PIXELS
+    {
+        return Err(too_large());
+    }
+    if columns * rows > MAX_TILES {
+        return Err(format!(
+            "分块 {tile} 对这个尺寸太小，分块数超过 {MAX_TILES}"
+        ));
+    }
+    Ok(())
+}
+
 pub fn fit(source_width: usize, source_height: usize, tile: usize) -> WorkSize {
     let tile = tile.max(1);
     let width = source_width.div_ceil(tile) * tile;
@@ -346,7 +393,9 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
         .unwrap_or_else(|| (duration * fps).round() as u64);
     let hint = text(&json["format"]["tags"]["comment"])
         .and_then(|c| parse_hint(&c))
-        .or_else(|| read_intro(tools, path).map(PlanHint::from));
+        .or_else(|| read_intro(tools, path).map(PlanHint::from))
+        // Someone else's file: geometry it cannot really have is no hint at all.
+        .filter(|h| check_geometry(h.width, h.height, h.tile, h.margin).is_ok());
 
     Ok(VideoInfo {
         path: path.to_string(),
@@ -962,6 +1011,7 @@ pub fn run_job_with_preview(
     mut on_progress: impl FnMut(Progress),
     mut on_preview: impl FnMut(Vec<u8>),
 ) -> Result<JobResult, String> {
+    check_geometry(params.width, params.height, params.tile, params.margin)?;
     let info = probe(tools, &params.input)?;
     if params.invert
         && matches!(
@@ -1345,7 +1395,7 @@ fn read_frame(reader: &mut impl Read, frame: &mut [u8]) -> std::io::Result<bool>
 
 #[cfg(test)]
 mod tests {
-    use super::{JobControl, JobParams, parse_hint};
+    use super::{JobControl, JobParams, check_geometry, parse_hint};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -1369,6 +1419,22 @@ mod tests {
         control.set_paused(false);
         worker.join().unwrap();
         assert!(passed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn geometry_too_large_to_allocate_is_rejected() {
+        // Settings the sliders reach on common sources.
+        assert!(check_geometry(1920, 1080, 16, 32).is_ok());
+        assert!(check_geometry(3840, 2160, 32, 4).is_ok());
+        assert!(check_geometry(3840, 2160, 16, 16).is_ok());
+        assert!(check_geometry(1080, 1920, 256, 0).is_ok());
+        // What a hostile header or tag can carry.
+        assert!(check_geometry(9999, 9999, 2, 98).is_err());
+        assert!(check_geometry(1920, 1080, 2, 98).is_err());
+        assert!(check_geometry(1920, 1080, 16, usize::MAX).is_err());
+        assert!(check_geometry(1920, 1080, usize::MAX, 0).is_err());
+        assert!(check_geometry(1920, 1080, 0, 0).is_err());
+        assert!(check_geometry(0, 1080, 16, 0).is_err());
     }
 
     #[test]

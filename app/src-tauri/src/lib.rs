@@ -59,6 +59,7 @@ fn plan_preview(
     tile: usize,
     margin: usize,
 ) -> Result<PlanPreview, String> {
+    ffmpeg::check_geometry(width, height, tile, margin)?;
     let work = ffmpeg::fit(width, height, tile);
     let layout = Yuv420Layout::packed(work.width, work.height).map_err(|e| e.to_string())?;
     let columns = work.width / tile.max(1);
