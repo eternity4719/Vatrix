@@ -827,7 +827,10 @@ pub fn scramble_audio(
         }
         Ok(())
     })();
+    // Close both pipes before waiting, as the video pass does: after an error
+    // the decoder may sit blocked on a full pipe until its reader is gone.
     drop(sink);
+    drop(pcm_in);
     let decoder_status = wait(&mut decoder);
     let encoder_status = wait(&mut encoder);
     let decoder_errors = decoder_errors.join().unwrap_or_default();

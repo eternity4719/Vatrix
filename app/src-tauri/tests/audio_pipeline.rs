@@ -47,6 +47,45 @@ fn snr_db(reference: &[i16], candidate: &[i16]) -> f64 {
     10.0 * (signal / error.max(1.0)).log10()
 }
 
+/// FLAC takes at most eight channels, so a ten-channel track fails in the
+/// encoder while the decoder is still writing. The pass must report that
+/// error rather than wait forever on a decoder blocked on a full pipe.
+#[test]
+fn an_encoder_failure_ends_the_audio_pass_with_an_error() {
+    let Ok(tools) = Tools::locate() else {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("audio-encoder-failure");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("ten-channels.wav");
+    let status = Command::new(ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!(
+            "anoisesrc=d=10:r=48000:a=0.3,pan=10c|{}",
+            (0..10)
+                .map(|c| format!("c{c}=c0"))
+                .collect::<Vec<_>>()
+                .join("|")
+        ))
+        .args(["-c:a", "pcm_s16le"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let (done, finished) = std::sync::mpsc::channel();
+    let input = source.to_string_lossy().into_owned();
+    std::thread::spawn(move || {
+        let result = scramble_audio(&tools, &input, Mode::Scramble, 0, true, 10, None);
+        let _ = done.send(result.map(|_| ()));
+    });
+    let result = finished
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the audio pass hung after the encoder failed");
+    assert!(result.is_err(), "a ten-channel FLAC should be rejected");
+}
+
 /// The audio pass alone is lossless: FLAC in between, and only whole frames
 /// move, so reversing twice must give back every sample, including the
 /// partial tail and the channel order.
