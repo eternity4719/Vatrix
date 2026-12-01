@@ -710,6 +710,10 @@ pub fn scramble_audio(
 
     let mut decoder = command(&tools.ffmpeg);
     decoder.args(["-v", "error", "-nostats", "-i", input, "-vn"]);
+    // Raw PCM carries no timestamps: a track starting after the file does
+    // would lose that gap and play early against the picture, whose frame
+    // pipe is filled from the file's start. Pad it (and any gap) with silence.
+    let mut filters = vec!["aresample=async=1:first_pts=0".to_string()];
     if let (Some(seconds), Mode::Restore) = (intro_seconds, mode) {
         // A mirror-only track starts `lead` samples before the intro ends.
         let start = if mirror_only {
@@ -717,9 +721,10 @@ pub fn scramble_audio(
         } else {
             seconds
         };
-        decoder.args(["-af", &format!("atrim=start={start},asetpts=PTS-STARTPTS")]);
+        filters.push(format!("atrim=start={start},asetpts=PTS-STARTPTS"));
     }
     decoder
+        .args(["-af", &filters.join(",")])
         .args(["-f", "s16le", "-ar", &rate, "-ac", &channels_text, "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

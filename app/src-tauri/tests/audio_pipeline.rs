@@ -256,6 +256,66 @@ fn the_mirror_only_pass_runs_early_and_round_trips() {
     }
 }
 
+/// A sound track that starts after the picture keeps its place: the PCM pipe
+/// carries no timestamps, so the gap has to be written out as silence.
+#[test]
+fn a_late_sound_track_keeps_its_place_against_the_picture() {
+    let Ok(tools) = Tools::locate() else {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("audio-late-start");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("late-audio.mp4");
+    let status = Command::new(ffmpeg())
+        .args(["-v", "error", "-y"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=10:duration=2",
+        ])
+        .args(["-itsoffset", "0.5", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=1000:sample_rate=48000:duration=1.5")
+        .args(["-c:v", "libx264", "-c:a", "aac"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let scrambled = scramble_audio(
+        &tools,
+        &source.to_string_lossy(),
+        Mode::Scramble,
+        0,
+        true,
+        2,
+        None,
+    )
+    .unwrap();
+    let restored = scramble_audio(
+        &tools,
+        &scrambled.path().to_string_lossy(),
+        Mode::Restore,
+        0,
+        true,
+        2,
+        None,
+    )
+    .unwrap();
+    let left = pcm(restored.path())
+        .into_iter()
+        .step_by(2)
+        .collect::<Vec<_>>();
+    // The tone peaks near 3400 after AAC and two mirror passes.
+    let onset = left.iter().position(|s| s.unsigned_abs() > 500).unwrap();
+    // 0.5 s in, less the encoder's own priming.
+    assert!(
+        (22_000..=25_000).contains(&onset),
+        "the tone starts at sample {onset}, not near 24000"
+    );
+}
+
 /// Mirror and reversal together (the 0.2.0 format): the intro second holds
 /// the sync chirp, the length is kept, the upload is unlike the source, and
 /// restoring undoes both.
