@@ -116,11 +116,13 @@ interface Props {
   locked: boolean;
   /** For a scrambled file: whether its intro carried the seed. Null for any other file. */
   seedFromFile: boolean | null;
+  /** Seconds of the loaded video, null without one. */
+  duration: number | null;
   onReset: () => void;
 }
 
 /** Every setting that decides how a video is scrambled, in one list. */
-export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, onReset }: Props) {
+export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, duration, onReset }: Props) {
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // undefined while detecting, null when no hardware encoder initialises.
@@ -199,6 +201,12 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, o
         <GridSummary preview={preview} width={width} height={height} margin={margin} />
       ) : (
         !hasFile && <Note data-tone="muted">载入视频后，这里会显示它被切成多少格。</Note>
+      )}
+      {/* YouTube makes a Short of any upload that is not landscape and at most three minutes long. */}
+      {!locked && preview && duration !== null && duration <= 180 && preview.upload_height >= preview.upload_width && (
+        <Note data-tone="muted">
+          竖屏或方形、3 分钟以内的视频传 YouTube 会变成 Shorts，那里还原不了；观众要在油猴菜单点「Vatrix：还原参数」跳到普通播放页。传 B 站不受影响。
+        </Note>
       )}
       <Field>
         <Label>seed（数字或任意文字）</Label>

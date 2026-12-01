@@ -91,6 +91,17 @@ export function descriptionSettings(text) {
   return values;
 }
 
+/**
+ * The normal watch page of a YouTube Short, null anywhere else. Shorts play
+ * in a player the script cannot restore over; the same video plays in the
+ * ordinary one, where it can.
+ */
+export function shortsWatchUrl(href) {
+  const url = new URL(href);
+  const id = /^\/shorts\/([\w-]+)/.exec(url.pathname)?.[1];
+  return id && /(^|\.)youtube\.com$/.test(url.hostname) ? `https://www.youtube.com/watch?v=${id}` : null;
+}
+
 /** Where viewers get the script; the same link it updates itself from. */
 export const SCRIPT_URL = 'https://github.com/WJZ-P/Vatrix/releases/latest/download/vatrix.user.js';
 

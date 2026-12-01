@@ -1,5 +1,5 @@
 /** Browser integration only. The renderer and desktop defaults are injected by the build. */
-export function installUserscript({ createRestorer, scanIntro, decodeQr, createIntroReader, audio, defaults, validateSettings, querySettings, descriptionSettings, videoPageKey, pageSettings, rememberPageSettings, forgetPageSettings, storage, menu, iconUrl, site, scriptVersion = 'unknown' }) {
+export function installUserscript({ createRestorer, scanIntro, decodeQr, createIntroReader, audio, defaults, validateSettings, querySettings, descriptionSettings, videoPageKey, shortsWatchUrl = () => null, pageSettings, rememberPageSettings, forgetPageSettings, storage, menu, iconUrl, site, scriptVersion = 'unknown' }) {
   // YouTube requires Trusted Types for innerHTML; the panel markup is a constant of ours.
   let policy = null;
   try { policy = globalThis.trustedTypes?.createPolicy?.('vatrix', { createHTML: (markup) => markup }) ?? null; }
@@ -765,7 +765,16 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
   // URL changes from history.pushState have no native event. Also recover when
   // a preloaded player becomes visible without replacing its video node.
   const timer = setInterval(queueScan, 1000);
-  const menuId = menu.register('Vatrix：还原参数', () => { scan(); active?.open(); });
+  const menuId = menu.register('Vatrix：还原参数', () => {
+    // A Short cannot be restored in place; its normal watch page can.
+    const watch = shortsWatchUrl(location.href);
+    if (watch) {
+      location.assign(watch);
+      return;
+    }
+    scan();
+    active?.open();
+  });
   const lifetime = new AbortController();
   window.addEventListener('pageshow', queueScan, { signal: lifetime.signal });
   // YouTube announces its in-app navigations; the timer would get there a second later.

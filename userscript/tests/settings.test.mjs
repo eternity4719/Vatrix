@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Script } from 'node:vm';
 import {
   validateSettings, querySettings, descriptionSettings, videoPageKey,
-  pageSettings, rememberPageSettings, forgetPageSettings, userscriptDefaults, shareText,
+  pageSettings, rememberPageSettings, forgetPageSettings, userscriptDefaults, shareText, shortsWatchUrl,
 } from '../src/settings.js';
 import { pickAudioUrl } from '../src/audio.js';
 
@@ -207,4 +207,11 @@ test('the audio track is the latest Bilibili audio request since navigation', ()
   assert.equal(pickAudioUrl(entries, { since: 1000 }), null, 'nothing fetched since navigating');
   assert.match(pickAudioUrl(entries.slice(0, 2)), /111-1-30280/, 'video streams never match');
   assert.equal(pickAudioUrl([entry('https://example.com/a-30280.m4s.bak', 1)]), null);
+});
+
+test('a YouTube Short maps to its normal watch page, anything else to nothing', () => {
+  assert.equal(shortsWatchUrl('https://www.youtube.com/shorts/abc123XYZ_-'), 'https://www.youtube.com/watch?v=abc123XYZ_-');
+  assert.equal(shortsWatchUrl('https://m.youtube.com/shorts/abc123XYZ_-?feature=share'), 'https://www.youtube.com/watch?v=abc123XYZ_-');
+  assert.equal(shortsWatchUrl('https://www.youtube.com/watch?v=abc123XYZ_-'), null);
+  assert.equal(shortsWatchUrl('https://www.bilibili.com/shorts/abc'), null);
 });

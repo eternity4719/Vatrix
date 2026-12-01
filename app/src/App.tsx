@@ -317,6 +317,7 @@ function App() {
               locked={Boolean(info?.hint)}
               seedFromFile={info?.hint ? Boolean(info.hint.seed) : null}
               onReset={resetSettings}
+              duration={info?.duration ?? null}
               onChange={changePlan}
             />
           </SettingsColumn>
