@@ -202,8 +202,6 @@ cd userscript && npm test && node build.mjs  # 油猴脚本
 
 如果觉得有用，欢迎点个 ⭐
 
-[![Stargazers over time](https://starchart.cc/eternity4719/Vatrix.svg?variant=adaptive)](https://starchart.cc/eternity4719/Vatrix)
-
 友情链接：[LINUX DO](https://linux.do/)
 
 </div>
