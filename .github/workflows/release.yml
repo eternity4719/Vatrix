@@ -51,10 +51,21 @@ jobs:
               tag="v$(jq -r .version app/src-tauri/tauri.conf.json)"
               # The tag is only made once a release is out, so a run that
               # failed is simply tried again by the next push.
-              if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
-                echo "::notice title=nothing to release::$tag is already out; bump the version to publish"
-                release=false
-              fi
+              # Exit code 2 is "no such tag"; anything else non-zero is a failed
+              # lookup, which must not pass for "not released" and rebuild over it.
+              found=0
+              git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null || found=$?
+              case $found in
+                0)
+                  echo "::notice title=nothing to release::$tag is already out; bump the version to publish"
+                  release=false
+                  ;;
+                2) ;;
+                *)
+                  echo "::error title=version::could not look up $tag (git ls-remote exit $found)"
+                  exit 1
+                  ;;
+              esac
               ;;
           esac
           {
@@ -62,6 +73,24 @@ jobs:
             echo "sha=$(git rev-parse HEAD)"
             echo "release=$release"
           } >> "$GITHUB_OUTPUT"
+
+  # The Rust tests on Linux with the distribution's ffmpeg, on every push to
+  # main whether or not it releases: they never ran in CI before. Not a
+  # dependency of publish, so a quirk of this ffmpeg build cannot hold up a
+  # release; a failure shows as a red run and its annotation.
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test the core and the pipeline
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error title=tests::$(grep -E "panicked|FAILED|error(\[|:)" test.log | head -20 | tr "\n" " ")"' ERR
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          cargo test --locked -p vatrix-core -p vatrix-pipeline -p vatrix-cli 2>&1 | tee test.log
 
   userscript:
     needs: version
@@ -84,7 +113,7 @@ jobs:
           check userscript/package.json "$(node -p "require('./userscript/package.json').version")"
           check app/package.json "$(node -p "require('./app/package.json').version")"
           check tauri.conf.json "$(node -p "require('./app/src-tauri/tauri.conf.json').version")"
-          for crate in app/src-tauri pipeline cli; do
+          for crate in . app/src-tauri pipeline cli; do
             check "$crate/Cargo.toml" "$(sed -n 's/^version = "\(.*\)"/\1/p' "$crate/Cargo.toml" | head -1)"
           done
       - name: Test, and check the committed bundle matches its sources
@@ -186,7 +215,8 @@ jobs:
           grep -q "加密视频" probe.txt
           restored=$("$vatrix" restore "$scrambled" --cpu 2>>err.log)
           ffmpeg -hide_banner -i "$restored" -i smoke.mp4 -lavfi "[0:v][1:v]psnr" -f null - 2>&1 | grep -o "average:[0-9.inf]*" | tee psnr.txt
-          awk -F: '{ if ($2 + 0 < 30) { print "::error title=restore::PSNR " $2 " dB"; exit 1 } }' psnr.txt
+          # "inf" (identical frames) reads as 0 in some awks: test it as text first.
+          awk -F: '{ if ($2 != "inf" && $2 + 0 < 30) { print "::error title=restore::PSNR " $2 " dB"; exit 1 } }' psnr.txt
       - name: Package
         run: |
           set -euo pipefail
