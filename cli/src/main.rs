@@ -34,7 +34,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// 加密打乱：输出「原名.vatrix-t<tile>m<margin>.mp4」
+    /// 加密打乱：输出「原名.vatrix-t<tile>m<margin>-inv.mp4」（关了反色没有 -inv）
     Scramble(ScrambleArgs),
     /// 解密还原：参数从片头二维码或元数据读出，读不到时用 --width/--height/--tile 手动给
     Restore(RestoreArgs),
@@ -46,8 +46,8 @@ struct ScrambleArgs {
     /// 输出目录，默认与视频相同
     #[arg(short, long)]
     output: Option<String>,
-    /// 方块边长，取能整除视频宽高的档位；不给时用默认值最近的那档
-    #[arg(long)]
+    /// 方块边长，16–256 的偶数，最好能整除视频宽高；不给时取默认值最近的整除档
+    #[arg(long, value_parser = parse_tile)]
     tile: Option<usize>,
     /// 方块护边（传 B 站建议 0）
     #[arg(long)]
@@ -81,7 +81,7 @@ struct RestoreArgs {
     /// 输出目录，默认与视频相同
     #[arg(short, long)]
     output: Option<String>,
-    /// 片头里没有 seed 时必须给，给了也会覆盖片头里的
+    /// 片头里没有 seed 时要给（不给就用默认 seed）；给了会覆盖片头里的
     #[arg(long)]
     seed: Option<String>,
     /// 手动参数：加密前的原始宽度（视频里读不到参数时用）
@@ -93,17 +93,19 @@ struct RestoreArgs {
     /// 手动参数：方块边长
     #[arg(long, requires_all = ["width", "height"])]
     tile: Option<usize>,
+    // The switches below only describe a file given by hand: with the file's
+    // own parameters they would be silently ignored, so they require --width.
     /// 手动参数：方块护边
-    #[arg(long, default_value_t = 0)]
+    #[arg(long, default_value_t = 0, requires = "width")]
     margin: usize,
     /// 手动参数：视频开头有 1 秒 Vatrix 片头
-    #[arg(long)]
+    #[arg(long, requires = "width")]
     intro: bool,
     /// 手动参数：加密时做了反色
-    #[arg(long)]
+    #[arg(long, requires = "width")]
     invert: bool,
     /// 手动参数：加密时做了音频频谱翻转
-    #[arg(long)]
+    #[arg(long, requires = "width")]
     audio: bool,
     /// 只用 CPU 编码（libx264），不用显卡
     #[arg(long)]
@@ -177,18 +179,23 @@ fn scramble(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
         return Err("这个视频已经加密过了；要还原请用 vatrix restore".into());
     }
     let defaults = defaults();
-    let stops = tile_stops(info.width, info.height);
-    let tile = match args.tile {
-        Some(tile) if stops.contains(&tile) => tile,
-        Some(tile) => {
-            eprintln!(
-                "提示：tile {tile} 不能整除 {}×{}，要补边、平台可能再缩放一次；能整除的有 {stops:?}",
-                info.width, info.height
-            );
-            tile
-        }
-        None => nearest_stop(&stops, defaults.tile),
-    };
+    let (width, height) = (info.width, info.height);
+    let divides = |tile: usize| width % tile == 0 && height % tile == 0;
+    let stops = tile_stops(width, height);
+    let tile = args
+        .tile
+        .unwrap_or_else(|| nearest_stop(&stops, defaults.tile));
+    if !divides(tile) {
+        // tile_stops falls back to plain multiples of 16 when hardly any tile divides the frame.
+        let advice = if stops.iter().all(|&t| divides(t)) {
+            format!("能整除的有 {stops:?}")
+        } else {
+            "这个尺寸没有合适的整除档，哪个 tile 都要补边".to_string()
+        };
+        eprintln!(
+            "提示：tile {tile} 不能整除 {width}×{height}，要补边，平台可能再缩放一次；{advice}"
+        );
+    }
     let seed = match (args.seed, args.random_seed) {
         (Some(seed), _) => seed,
         (None, true) => random_seed(),
@@ -258,7 +265,12 @@ fn restore(tools: &Tools, args: RestoreArgs) -> Result<(), String> {
         audio_mirror: args.audio,
     };
     match (&info.hint, args.width, args.height, args.tile) {
-        (_, Some(width), Some(height), Some(tile)) => {
+        (hint, Some(width), Some(height), Some(tile)) => {
+            if hint.is_some() {
+                eprintln!(
+                    "提示：视频里读得到参数，按你手动给的还原；反色、片头、音频只看 --invert --intro --audio"
+                );
+            }
             (params.width, params.height, params.tile) = (width, height, tile);
             params.seed = args.seed.unwrap_or_else(|| defaults().seed.clone());
         }
@@ -315,8 +327,9 @@ fn run(tools: &Tools, params: &JobParams, verb: &str) -> Result<JobResult, Strin
             shown = Instant::now();
             let fps = done as f64 / started.elapsed().as_secs_f64().max(0.001);
             let left = of.saturating_sub(done) as f64 / fps.max(0.001);
+            // Clear the whole line first: widths of Chinese text and numbers vary.
             eprint!(
-                "\r{verb}中 {done}/{of} 帧 · {:.0} 帧/秒 · 剩余 {}   ",
+                "{CLEAR_LINE}{verb}中 {done}/{of} 帧 · {:.0} 帧/秒 · 剩余 {}",
                 fps,
                 clock(left)
             );
@@ -325,7 +338,8 @@ fn run(tools: &Tools, params: &JobParams, verb: &str) -> Result<JobResult, Strin
         |_| {},
     )?;
     eprintln!(
-        "\r{verb}完成：{} 帧，用时 {}，编码器 {}{}   ",
+        "{}{verb}完成：{} 帧，用时 {}，编码器 {}{}",
+        if live { CLEAR_LINE } else { "" },
         result.frames,
         clock(started.elapsed().as_secs_f64()),
         result.encoder,
@@ -336,6 +350,19 @@ fn run(tools: &Tools, params: &JobParams, verb: &str) -> Result<JobResult, Strin
         }
     );
     Ok(result)
+}
+
+/// Back to the start of the line and erase it, for the progress line on a terminal.
+const CLEAR_LINE: &str = "\r\x1b[2K";
+
+/// `--tile` for scrambling: an even tile in the app's slider range, so the
+/// desktop app can restore the upload by hand if its parameters get lost.
+fn parse_tile(text: &str) -> Result<usize, String> {
+    let tile: usize = text.parse().map_err(|_| format!("{text} 不是整数"))?;
+    if (16..=256).contains(&tile) && tile % 2 == 0 {
+        return Ok(tile);
+    }
+    Err("tile 要是 16–256 之间的偶数".into())
 }
 
 /// 0:42, 12:05, 1:02:05.
