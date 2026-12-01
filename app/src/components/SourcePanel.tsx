@@ -376,12 +376,16 @@ function useSnapshot(path: string | null, seconds: number): string | null {
     };
   }, []);
 
+  // The last picture stays while scrubbing within a file, never into another one.
+  const current = useRef(path);
+  useEffect(() => {
+    current.current = path;
+    setUrl(null);
+  }, [path]);
+
   useEffect(() => {
     wanted.current = path ? { path, seconds } : null;
-    if (!path) {
-      setUrl(null);
-      return;
-    }
+    if (!path) return;
     if (busy.current) return;
     busy.current = true;
     (async () => {
@@ -390,7 +394,8 @@ function useSnapshot(path: string | null, seconds: number): string | null {
         wanted.current = null;
         try {
           const fresh = await snapshotUrl(next.path, next.seconds);
-          if (!alive.current) URL.revokeObjectURL(fresh);
+          // Requested before the file changed: a frame of the previous file.
+          if (!alive.current || next.path !== current.current) URL.revokeObjectURL(fresh);
           else setUrl(fresh);
         } catch {
           // A frame past the end, or a file that went away: keep the last picture.
