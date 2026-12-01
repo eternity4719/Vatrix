@@ -9,7 +9,7 @@ import { TitleBar } from "./components/TitleBar";
 import { type FramePair, type Mode, type VideoInfo, cancelJob, initialFile, probeVideo, runJob, setJobPaused } from "./ipc";
 import defaultSettings from "./default-settings.json";
 import { shareText } from "@vatrix/settings";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ProgressBarStatus, UserAttentionType, getCurrentWindow } from "@tauri-apps/api/window";
 import { ask } from "@tauri-apps/plugin-dialog";
 
 /** Above the pixel field. */
@@ -109,6 +109,22 @@ function App() {
     };
   }, []);
 
+  // The taskbar button shows the job's progress, so a minimised window still tells.
+  // Only whole-percent changes go out: progress arrives every ten frames.
+  const percent = job.progress?.total ? Math.floor((job.progress.done / job.progress.total) * 100) : null;
+  useEffect(() => {
+    const status = !job.running
+      ? ProgressBarStatus.None
+      : job.paused
+        ? ProgressBarStatus.Paused
+        : percent === null
+          ? ProgressBarStatus.Indeterminate
+          : ProgressBarStatus.Normal;
+    getCurrentWindow()
+      .setProgressBar({ status, progress: percent ?? 0 })
+      .catch(() => {});
+  }, [job.running, job.paused, percent]);
+
   // The plan the last job ran with; settings may change while it runs or after.
   const [jobPlan, setJobPlan] = useState<PlanSettings | null>(null);
   const [live, setLive] = useState<FramePair | null>(null);
@@ -204,6 +220,12 @@ function App() {
       // A job the user stopped ends in an error too; it is not a failure.
       const cancelled = cancelling.current;
       setJob((current) => ({ ...current, running: false, paused: false, cancelled, error: cancelled ? null : String(reason) }));
+    }
+    // A long job is usually waited out in another window: flash the taskbar button when it ends.
+    if (!cancelling.current && !document.hasFocus()) {
+      getCurrentWindow()
+        .requestUserAttention(UserAttentionType.Informational)
+        .catch(() => {});
     }
   }
 

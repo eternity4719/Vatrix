@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { styled } from "@linaria/react";
@@ -168,8 +168,48 @@ interface Props {
   onCancel: () => void;
 }
 
+/** Seconds of recent progress the speed is measured over. */
+const RATE_WINDOW_MS = 5000;
+
+/**
+ * Frames per second over the last few seconds and the time left at that pace;
+ * null until there is enough to measure. A pause starts the measurement over.
+ */
+function useRate(job: JobState): { fps: number; remaining: number } | null {
+  const samples = useRef<{ at: number; done: number }[]>([]);
+  const progress = job.progress;
+  const measuring = job.running && !job.paused;
+  useEffect(() => {
+    if (!measuring) samples.current = [];
+  }, [measuring]);
+  useEffect(() => {
+    if (!measuring || !progress) return;
+    const now = performance.now();
+    const kept = samples.current.filter((sample) => now - sample.at <= RATE_WINDOW_MS);
+    kept.push({ at: now, done: progress.done });
+    samples.current = kept;
+  }, [measuring, progress]);
+  const kept = samples.current;
+  if (!progress || kept.length < 2) return null;
+  const first = kept[0];
+  const last = kept[kept.length - 1];
+  const seconds = (last.at - first.at) / 1000;
+  if (seconds < 1 || last.done <= first.done) return null;
+  const fps = (last.done - first.done) / seconds;
+  return { fps, remaining: Math.max(0, progress.total - progress.done) / fps };
+}
+
+/** 0:42, 12:05, 1:02:05. */
+function formatDuration(seconds: number): string {
+  const whole = Math.ceil(seconds);
+  const [h, m, s] = [Math.floor(whole / 3600), Math.floor((whole % 3600) / 60), whole % 60];
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
 /** Where results go, how the current job is doing, and the two things the app does. */
 export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, share, onRun, onPause, onCancel }: Props) {
+  const rate = useRate(job);
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
   useEffect(() => setCopied("idle"), [share]);
 
@@ -201,6 +241,7 @@ export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, shar
         <div className="line">
           <span className="text">
             {job.paused ? "已暂停" : `${verb}中…`} {total ? `${done} / ${total} 帧` : "准备中"}
+            {rate && !job.paused && ` · ${Math.round(rate.fps)} 帧/秒 · 剩余约 ${formatDuration(rate.remaining)}`}
           </span>
           <span className="percent">{Math.round(ratio * 100)}%</span>
         </div>
