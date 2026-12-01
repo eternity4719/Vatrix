@@ -11235,6 +11235,8 @@ function siteFor(href) {
  */
 
 const AUDIO_RATE = 48000;
+/** Seconds of slow-motion compensation the real-time mirror can add: 0.0625× needs 2.56 s. */
+const MAX_SLOWDOWN_DELAY = 3;
 // Bilibili DASH audio stream ids: AAC 64k/132k/192k, Dolby, Hi-Res.
 const BILIBILI_AUDIO = /-(?:30216|30232|30280|30250|30251)\.m4s(?:[?#]|$)/;
 // Media elements can be captured by Web Audio only once in their lifetime.
@@ -11768,6 +11770,7 @@ function createRealtimeMirror({ video, report, fallback, createMirrorStream, siz
   let pending = null;
   let delegate = null;
   let held = null;
+  let delay = null;
 
   const note = (event, details = {}) => {
     try { trace(event, { active, kind: mirror?.kind, routed, contextState: capture?.context.state, videoPaused: video.paused,
@@ -11792,12 +11795,29 @@ function createRealtimeMirror({ video, report, fallback, createMirrorStream, siz
     video.muted = wanted;
     note('original-released');
   }
+  /**
+   * The track runs `size` samples early in media time, the mirror holds it
+   * `size` samples in wall time; at rate r those cancel only for r = 1. Slowed
+   * down, the sound would lead by size·(1/r − 1), which ears notice from about
+   * 45 ms (0.75×), so the delay makes it up. Sped up it trails instead (57 ms
+   * at 1.5×, 85 ms at 2×), within what goes unnoticed.
+   */
+  function slowdownDelay() {
+    const rate = video.playbackRate;
+    if (!(rate > 0 && rate < 1)) return 0;
+    return Math.min(MAX_SLOWDOWN_DELAY, (size / capture.context.sampleRate) * (1 / rate - 1));
+  }
+  function syncDelay() {
+    if (delay) delay.delayTime.value = slowdownDelay();
+  }
   function route(on) {
     const { source, gain, context } = capture;
     source.disconnect();
     if (on) {
+      delay ??= context.createDelay(MAX_SLOWDOWN_DELAY);
+      syncDelay();
       source.connect(mirror.node);
-      mirror.node.connect(context.destination);
+      mirror.node.connect(delay).connect(context.destination);
       routed = true;
       release();
       sync();
@@ -11806,6 +11826,7 @@ function createRealtimeMirror({ video, report, fallback, createMirrorStream, siz
     } else {
       mirror.post('stop');
       mirror.node.disconnect();
+      delay?.disconnect();
       source.connect(gain);
       gain.gain.value = 1;
       routed = false;
@@ -11888,6 +11909,7 @@ function createRealtimeMirror({ video, report, fallback, createMirrorStream, siz
     video.addEventListener(name, sync, { signal: abort.signal });
   }
   video.addEventListener('seeking', () => { if (mirror) mirror.post('reset'); sync(); }, { signal: abort.signal });
+  video.addEventListener('ratechange', syncDelay, { signal: abort.signal });
   // While waiting for a gesture, unmuting in the player must not expose the scrambled sound.
   video.addEventListener('volumechange', () => {
     if (held && !video.muted) { held.wanted = false; video.muted = true; }
@@ -11919,6 +11941,7 @@ function createRealtimeMirror({ video, report, fallback, createMirrorStream, siz
     abort.abort();
     delegate?.destroy();
     if (mirror) { mirror.post('stop'); mirror.node.disconnect(); }
+    delay?.disconnect();
     mirror = null;
     note('destroyed');
   }

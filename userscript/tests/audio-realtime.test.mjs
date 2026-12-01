@@ -25,6 +25,7 @@ function setup(t, { running = true, captureError = null, workletError = null, ho
     createMediaElementSource() { if (captureError) throw captureError; return (this.source = new Node('source')); }
     createGain() { const gain = new Node('gain'); gain.gain = { value: 1 }; return (this.gain = gain); }
     createScriptProcessor() { const node = new Node('script'); env.nodes.push(node); return node; }
+    createDelay(max) { const delay = new Node('delay'); delay.max = max; delay.delayTime = { value: 0 }; return (this.delay = delay); }
     resume() { if (env.running) this.state = 'running'; return Promise.resolve(); }
     close() { this.state = 'closed'; return Promise.resolve(); }
   }
@@ -46,7 +47,8 @@ function setup(t, { running = true, captureError = null, workletError = null, ho
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
-  const video = Object.assign(new EventTarget(), { paused: false, seeking: false, ended: false, readyState: 4, volume: 0.8, muted: false });
+  const video = Object.assign(new EventTarget(), { paused: false, seeking: false, ended: false, readyState: 4, volume: 0.8, muted: false,
+    playbackRate: 1 });
   const fallbackHandle = { mode: 'muted', enables: 0, disables: 0, destroys: 0,
     enable() { this.enables++; }, disable() { this.disables++; }, destroy() { this.destroys++; } };
   const handle = createRealtimeMirror({
@@ -74,7 +76,9 @@ test('the video sound goes through the mirror, frozen while paused and reset on 
   assert.equal(node.name, 'vatrix-mirror');
   assert.deepEqual(node.options.outputChannelCount, [2]);
   assert.deepEqual(context.source.targets, [node]);
-  assert.deepEqual(node.targets, [context.destination]);
+  assert.deepEqual(node.targets, [context.delay]);
+  assert.deepEqual(context.delay.targets, [context.destination]);
+  assert.equal(context.delay.delayTime.value, 0, 'no compensation at normal speed');
   assert.equal(r.handle.mode, 'realtime');
   assert.equal(context.sampleRate, 48000, 'the mirror is laid out for 48 kHz, whatever the device runs at');
   assert.equal(r.video.muted, false, 'the player keeps its own mute and volume');
@@ -102,6 +106,22 @@ test('the video sound goes through the mirror, frozen while paused and reset on 
   assert.equal(node.messages.at(-1), 'run');
   r.handle.destroy();
   assert.deepEqual(context.source.targets, [context.gain]);
+});
+
+test('slowed down, the mirrored sound is held back to stay with the picture', async (t) => {
+  const r = setup(t);
+  await flush();
+  const [context] = r.env.contexts;
+  const lead = 8192 / 48000;
+  const at = (rate) => {
+    r.video.playbackRate = rate;
+    r.video.dispatchEvent(new Event('ratechange'));
+    return context.delay.delayTime.value;
+  };
+  assert.ok(Math.abs(at(0.5) - lead) < 1e-9, 'half speed: the early track would lead by one more latency');
+  assert.ok(Math.abs(at(0.75) - lead / 3) < 1e-9);
+  assert.equal(at(1.5), 0, 'sped up it trails, which is left alone');
+  assert.equal(at(0.01), context.delay.max, 'capped at what the node can hold');
 });
 
 test('without a gesture the scrambled sound stays muted until the first click', async (t) => {
