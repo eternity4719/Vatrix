@@ -2,12 +2,16 @@
 # tag's release page: the userscript, a portable Windows zip (no installer)
 # and macOS disk images for Apple Silicon and Intel.
 #
-# Push a tag such as v1.0.0 to run it, or start it by hand for an existing
-# tag. Re-running replaces the assets of an existing release.
+# Bumping the version is enough: a push to main whose version has no tag yet
+# builds and publishes it, and the tag is made on the release. A push whose
+# version is already out builds nothing. Pushing a tag such as v1.0.0 still
+# runs it too, and it can be started by hand for an existing tag; re-running
+# replaces the assets of an existing release.
 name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -21,16 +25,53 @@ permissions:
 concurrency:
   group: release-${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
 
-env:
-  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
-
 jobs:
-  userscript:
+  # Which tag this run is for, the commit to build, and whether to build at all.
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      sha: ${{ steps.pick.outputs.sha }}
+      release: ${{ steps.pick.outputs.release }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - id: pick
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          release=true
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF_TYPE" in
+            workflow_dispatch:*) tag=$INPUT_TAG ;;
+            push:tag) tag=$GITHUB_REF_NAME ;;
+            *)
+              tag="v$(jq -r .version app/src-tauri/tauri.conf.json)"
+              # The tag is only made once a release is out, so a run that
+              # failed is simply tried again by the next push.
+              if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+                echo "::notice title=nothing to release::$tag is already out; bump the version to publish"
+                release=false
+              fi
+              ;;
+          esac
+          {
+            echo "tag=$tag"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+
+  userscript:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -55,11 +96,15 @@ jobs:
           if-no-files-found: error
 
   windows:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: windows-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.version.outputs.sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -98,6 +143,8 @@ jobs:
           if-no-files-found: error
 
   macos:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -112,6 +159,7 @@ jobs:
             macos-min: '10.15'
     runs-on: macos-latest
     env:
+      TAG: ${{ needs.version.outputs.tag }}
       # FFmpeg n9.0.2 and x264's stable branch, pinned by commit and checked after fetching.
       FFMPEG_TAG: n9.0.2
       FFMPEG_COMMIT: 946fcce07b6dcd0331c8cc609192aeff5e1924f8
@@ -120,7 +168,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.version.outputs.sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -289,12 +337,15 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [userscript, windows, macos]
+    needs: [version, userscript, windows, macos]
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      SHA: ${{ needs.version.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ needs.version.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           # Not "assets": the repository has a directory of that name.
@@ -324,9 +375,11 @@ jobs:
             if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
               run gh release edit "$TAG" --draft=false
             fi
+          # A version bump on main has no tag yet: the release makes it on the
+          # commit that was built (an existing tag is left where it is).
           elif [ -f "$notes" ]; then
-            run gh release create "$TAG" release-assets/* --verify-tag --title "Vatrix $TAG" --notes-file "$notes"
+            run gh release create "$TAG" release-assets/* --target "$SHA" --title "Vatrix $TAG" --notes-file "$notes"
           else
-            run gh release create "$TAG" release-assets/* --verify-tag --title "Vatrix $TAG" --generate-notes
+            run gh release create "$TAG" release-assets/* --target "$SHA" --title "Vatrix $TAG" --generate-notes
           fi
           echo "::notice title=published::$(gh release view "$TAG" --json url,assets --jq '.url + " " + ([.assets[].name] | join(", "))')"
