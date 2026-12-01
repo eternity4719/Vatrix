@@ -216,6 +216,7 @@ function App() {
               settings={plan}
               hasFile={Boolean(info)}
               locked={Boolean(info?.hint)}
+              seedFromFile={info?.hint ? Boolean(info.hint.seed) : null}
               onChange={changePlan}
             />
           </SettingsColumn>

@@ -92,10 +92,12 @@ interface Props {
   hasFile: boolean;
   /** The loaded file is scrambled and carries its own geometry and switches, which must not change. */
   locked: boolean;
+  /** For a scrambled file: whether its intro carried the seed. Null for any other file. */
+  seedFromFile: boolean | null;
 }
 
 /** Every setting that decides how a video is scrambled, in one list. */
-export function PlanPanel({ settings, onChange, hasFile, locked }: Props) {
+export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile }: Props) {
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // undefined while detecting, null when no hardware encoder initialises.
@@ -178,6 +180,10 @@ export function PlanPanel({ settings, onChange, hasFile, locked }: Props) {
       <Field>
         <Label>seed（数字或任意文字）</Label>
         <Input type="text" spellCheck={false} value={settings.seed} onChange={(e) => set({ seed: e.currentTarget.value })} />
+        {seedFromFile === true && <Note data-tone="muted">seed 已从这个视频的片头二维码读出。</Note>}
+        {seedFromFile === false && (
+          <Note>这个视频的片头里没有 seed，现在填的是你自己的；不是你加密的视频，请改成发布者给的 seed。</Note>
+        )}
       </Field>
 
       <div>
