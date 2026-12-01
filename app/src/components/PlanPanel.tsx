@@ -245,8 +245,8 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
         disabled={locked}
         onChange={(value) => set({ margin: value })}
         description={
-          <span title="每个方块四周多带的一圈像素，用来吸收平台转码在方块边缘造成的接缝。越大接缝越少，但上传的画面也越大：平台会把超出清晰度档位的画面缩小、码率也被摊薄，还原出来反而更糊。0 表示不加。">
-            吸收转码接缝；越大上传画面越大，可能更糊
+          <span title="每个方块四周多带的一圈像素，用来吸收转码在方块边缘造成的接缝，但上传画面会按 (tile+2×margin)/tile 放大。B 站这类会把超出 1080p 的画面缩回 1080p 的平台，实测加 margin 还原反而更糊；只有平台保留更大尺寸、按像素给码率时（YouTube 1440p 以上）才更清楚。0 表示不加。">
+            传 B 站建议 0；YouTube 1440p 以上才有用
           </span>
         }
       />
