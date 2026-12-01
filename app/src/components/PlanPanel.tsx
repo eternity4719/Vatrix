@@ -90,7 +90,7 @@ interface Props {
   onChange: (settings: PlanSettings) => void;
   /** A video is loaded, so its size gives the grid real meaning. */
   hasFile: boolean;
-  /** The loaded file is scrambled and carries its own tile and margin, which must not change. */
+  /** The loaded file is scrambled and carries its own geometry and switches, which must not change. */
   locked: boolean;
 }
 
@@ -156,7 +156,9 @@ export function PlanPanel({ settings, onChange, hasFile, locked }: Props) {
         onChange={(value) => set({ margin: value })}
         description="每个方块四周多带的一圈像素，用来吸收平台转码在方块边缘造成的接缝。越大接缝越少，但上传的画面也越大：平台会把超出清晰度档位的画面缩小、码率也被摊薄，还原出来反而更糊。0 表示不加。"
       />
-      {locked && <Note data-tone="muted">tile 和 margin 取自这个加密文件，解密和播放都按它来，不能修改。</Note>}
+      {locked && (
+        <Note data-tone="muted">tile、margin、反色、片头和音频翻转都取自这个加密文件，解密和播放都按它来，不能修改。</Note>
+      )}
       {error ? (
         <Note data-tone="error">{error}</Note>
       ) : hasFile && preview ? (
@@ -174,12 +176,15 @@ export function PlanPanel({ settings, onChange, hasFile, locked }: Props) {
           title="反色"
           description="加密与还原两端需要保持一致"
           checked={settings.invert}
+          disabled={locked}
           onChange={(invert) => set({ invert })}
         />
+        {/* On a scrambled file this says whether it starts with an intro to skip, not whether to write one. */}
         <Switch
           title="片头二维码"
           description="在片头第一秒显示含编码参数的二维码，供解码方读取"
           checked={settings.intro}
+          disabled={locked}
           onChange={(intro) => set({ intro })}
         />
         <Switch
@@ -193,6 +198,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked }: Props) {
           title="音频频谱翻转"
           description="164 Hz–10 kHz 上下颠倒；观众端实时还原"
           checked={settings.audio}
+          disabled={locked}
           onChange={(audio) => set({ audio })}
         />
         <Switch
