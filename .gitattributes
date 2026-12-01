@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Read by bash, on Windows too: a CR would end up in the last field of every line.
+*.sh text eol=lf
+scripts/experiment/*.txt text eol=lf
