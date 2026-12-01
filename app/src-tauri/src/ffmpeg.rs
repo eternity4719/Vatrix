@@ -277,6 +277,10 @@ pub fn fit(source_width: usize, source_height: usize, tile: usize) -> WorkSize {
 #[derive(Debug, Clone, Serialize)]
 pub struct VideoInfo {
     pub path: String,
+    /// Index of the video stream described here, for `-map`.
+    #[serde(skip)]
+    stream_index: u64,
+    /// Displayed size, after the rotation decoding applies.
     pub width: usize,
     pub height: usize,
     pub fps: f64,
@@ -313,10 +317,20 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
     let json: serde_json::Value =
         serde_json::from_slice(&output.stdout).map_err(|e| format!("ffprobe 输出无法解析: {e}"))?;
     let streams = json["streams"].as_array().cloned().unwrap_or_default();
+    // Cover art in an MP4 is a video stream too; the job decodes this one by index.
     let video = streams
         .iter()
-        .find(|s| s["codec_type"] == "video")
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
         .ok_or("文件里没有视频流")?;
+    let stream_index = video["index"].as_u64().ok_or("视频流缺少编号")?;
+    let stored_width = video["width"].as_u64().ok_or("缺少宽度")? as usize;
+    let stored_height = video["height"].as_u64().ok_or("缺少高度")? as usize;
+    // ffprobe reports the stored size; decoding turns phone footage upright.
+    let (width, height) = if quarter_turned(video) {
+        (stored_height, stored_width)
+    } else {
+        (stored_width, stored_height)
+    };
     let audio = streams.iter().find(|s| s["codec_type"] == "audio");
     let has_audio = audio.is_some();
     let audio_channels = audio.and_then(|s| s["channels"].as_u64()).unwrap_or(0) as usize;
@@ -336,8 +350,9 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
 
     Ok(VideoInfo {
         path: path.to_string(),
-        width: video["width"].as_u64().ok_or("缺少宽度")? as usize,
-        height: video["height"].as_u64().ok_or("缺少高度")? as usize,
+        stream_index,
+        width,
+        height,
         fps,
         fps_rational,
         duration,
@@ -353,6 +368,18 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
         },
         hint,
     })
+}
+
+/// The picture is stored a quarter turn off upright (portrait phone footage):
+/// a display matrix in the side data, or the older `rotate` tag. ffmpeg
+/// applies it while decoding, so the frames come out with width and height swapped.
+fn quarter_turned(stream: &serde_json::Value) -> bool {
+    let degrees = stream["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|data| data["rotation"].as_f64()))
+        .or_else(|| stream["tags"]["rotate"].as_str()?.parse().ok())
+        .unwrap_or(0.0);
+    (degrees.round() as i64).rem_euclid(180) == 90
 }
 
 fn parse_rational(text: &str) -> Option<f64> {
@@ -1075,6 +1102,7 @@ pub fn run_job_with_preview(
     let mut decoder = command(&tools.ffmpeg);
     decoder
         .args(["-v", "error", "-nostats", "-i", &params.input])
+        .args(["-map", &format!("0:{}", info.stream_index)])
         .args(["-vf", &decode_filter])
         .args(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
         .stdin(Stdio::null())
