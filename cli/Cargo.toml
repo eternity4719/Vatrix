@@ -1,6 +1,6 @@
 [package]
 name = "vatrix-cli"
-version = "1.2.0"
+version = "1.2.1"
 description = "Vatrix on the command line: scramble and restore videos without the desktop app"
 edition = "2024"
 publish = false
