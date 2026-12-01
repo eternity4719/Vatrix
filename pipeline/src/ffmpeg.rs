@@ -66,12 +66,26 @@ impl Tools {
             ffmpeg: PathBuf::from(exe_name("ffmpeg")),
             ffprobe: PathBuf::from(exe_name("ffprobe")),
         };
-        match command(&tools.ffprobe).arg("-version").output() {
-            Ok(output) if output.status.success() => Ok(tools),
-            _ => Err(
-                "找不到 ffmpeg：请运行 scripts/fetch-ffmpeg.ps1，或设置 VATRIX_FFMPEG_DIR".into(),
-            ),
+        // Both from PATH, or a missing ffmpeg would only show once a job starts encoding.
+        let runs = |program: &Path| {
+            command(program)
+                .arg("-version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        };
+        if runs(&tools.ffprobe) && runs(&tools.ffmpeg) {
+            return Ok(tools);
         }
+        Err(
+            "找不到 ffmpeg 和 ffprobe：请安装 ffmpeg（Linux 如 sudo apt install ffmpeg），\
+             或把它们放在程序旁边，或用环境变量 VATRIX_FFMPEG_DIR 指定所在目录"
+                .into(),
+        )
+    }
+
+    /// The ffmpeg found, for callers that run it themselves (tests, experiments).
+    pub fn ffmpeg(&self) -> &Path {
+        &self.ffmpeg
     }
 }
 

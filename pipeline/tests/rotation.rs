@@ -3,25 +3,15 @@
 //! the upright size, or the job either fails or scrambles a misread frame.
 //! Skips (passes) when ffmpeg is not available.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use vatrix_pipeline::ffmpeg::{JobParams, Mode, Tools, probe, run_job};
 
-fn ffmpeg_dir() -> PathBuf {
-    std::env::var("VATRIX_FFMPEG_DIR").map_or_else(
-        |_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg"),
-        PathBuf::from,
-    )
-}
-
+/// Runs the ffmpeg the pipeline itself uses: tools/ffmpeg, VATRIX_FFMPEG_DIR or PATH.
 fn ffmpeg(args: &[&str]) {
-    let program = ffmpeg_dir().join(if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    });
-    let status = Command::new(program)
+    let tools = Tools::locate().expect("only called once Tools::locate succeeded");
+    let status = Command::new(tools.ffmpeg())
         .args(["-v", "error", "-y"])
         .args(args)
         .status()

@@ -12,8 +12,12 @@ const SAMPLE: &str = concat!(
     "/../target/experiment/d49672a5defc39413b8979e3dfb5f134-yuv420p/source.mp4"
 );
 
+/// The ffmpeg the pipeline itself uses: tools/ffmpeg, VATRIX_FFMPEG_DIR or PATH.
 fn ffmpeg() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg/ffmpeg.exe")
+    Tools::locate()
+        .expect("only called once Tools::locate succeeded")
+        .ffmpeg()
+        .to_path_buf()
 }
 
 /// Every audio sample of `path` as interleaved 16-bit stereo at 48 kHz.

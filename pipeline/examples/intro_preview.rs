@@ -1,5 +1,5 @@
 //! Renders the intro frame at the given sizes as PNG, for checking the layout:
-//!   cargo run -p vatrix-app --example intro_preview -- 2560x1376 720x1280
+//!   cargo run -p vatrix-pipeline --example intro_preview -- 2560x1376 720x1280
 //! Files land in `target/intro-preview/`; needs ffmpeg as the app does.
 
 use std::process::{Command, Stdio};

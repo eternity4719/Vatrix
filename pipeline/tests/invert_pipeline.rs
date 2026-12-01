@@ -3,21 +3,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use vatrix_pipeline::ffmpeg::{JobParams, Mode, Tools, probe, run_job};
 
+/// The ffmpeg the pipeline itself uses: tools/ffmpeg, VATRIX_FFMPEG_DIR or PATH.
 fn ffmpeg() -> PathBuf {
-    let executable = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    let folder = std::env::var_os("VATRIX_FFMPEG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg"));
-    let local = folder.join(executable);
-    if local.is_file() {
-        local
-    } else {
-        executable.into()
-    }
+    Tools::locate()
+        .map(|tools| tools.ffmpeg().to_path_buf())
+        .unwrap_or_else(|_| "ffmpeg".into())
 }
 
 fn command() -> Command {

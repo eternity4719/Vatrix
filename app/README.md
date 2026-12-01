@@ -70,7 +70,7 @@ WebView 不认的编码（例如 WebView2 上没有扩展时的 HEVC）同样提
   （H 级纠错，卡片连同静区占短边 60%），三者从第一帧起同时出现。所有尺寸按画面短边计算、整组上下居中，
   横屏、竖屏、方形、超宽屏都是同一构图；画面太小（logo 不足 24 像素）时只画二维码卡片。
   logo 和字标是 `pipeline/assets/` 下的 QOI 图片（`node scripts/generate-intro-assets.mjs` 从图标母版和 Segoe UI Bold 生成），
-  由 `intro.rs` 自带的解码器读入、缩放后按透明度直接画进 YUV；`cargo run -p vatrix-app --example intro_preview -- 2560x1376 720x1280`
+  由 `intro.rs` 自带的解码器读入、缩放后按透明度直接画进 YUV；`cargo run -p vatrix-pipeline --example intro_preview -- 2560x1376 720x1280`
   可导出各尺寸的预览图。二维码内容是核心库的 `IntroHeader`
   纯数字串——原始宽高、tile、margin、反色、音频加扰方式，勾选"把 seed 也写进二维码"后还包含数值化的 seed。
   音轨相应延后 1 秒（重编码为 AAC）。解密时自动跳过片头并把音轨裁回，输出时长与原片一致。

@@ -104,8 +104,12 @@ fn padded_sources_scramble_to_the_work_size_and_restore_to_the_source_size() {
     assert_eq!(restored.frames, info.frames);
 }
 
+/// The ffmpeg the pipeline itself uses: tools/ffmpeg, VATRIX_FFMPEG_DIR or PATH.
 fn tools_ffmpeg() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg/ffmpeg.exe")
+    Tools::locate()
+        .expect("only called once Tools::locate succeeded")
+        .ffmpeg()
+        .to_path_buf()
 }
 
 #[test]
