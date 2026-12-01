@@ -201,6 +201,11 @@ pub fn hardware_encoder(tools: &Tools) -> Option<HwEncoder> {
     })
 }
 
+/// Widest and tallest frame the hardware H.264 encoders take (NVENC: 4096
+/// encodes, 4128 fails). A margin on 4K easily goes past it; such frames
+/// fall back to libx264.
+const HW_MAX_SIDE: usize = 4096;
+
 /// `-c:v` and its quality flags: the hardware encoder when one is given,
 /// otherwise libx264.
 fn video_codec_args(hw: Option<HwEncoder>) -> Vec<&'static str> {
@@ -1173,7 +1178,7 @@ pub fn run_job_with_preview(
         || params.input.clone(),
         |temp| temp.path().to_string_lossy().into_owned(),
     );
-    let hw = if params.gpu {
+    let hw = if params.gpu && out_layout.width().max(out_layout.height()) <= HW_MAX_SIDE {
         hardware_encoder(tools)
     } else {
         None

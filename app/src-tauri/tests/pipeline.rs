@@ -408,3 +408,45 @@ fn gpu_jobs_use_the_detected_hardware_encoder_or_fall_back_to_x264() {
     let cpu = run_job(&tools, &params(SAMPLE, Mode::Scramble, false), |_| {}).unwrap();
     assert_eq!(cpu.encoder, "libx264");
 }
+
+/// Hardware H.264 encoders stop at 4096 pixels a side, which a margin on 4K
+/// passes easily: such a job falls back to libx264 instead of failing.
+#[test]
+fn frames_too_wide_for_the_gpu_encode_on_the_cpu() {
+    let Ok(tools) = Tools::locate() else {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    };
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pipeline-wide");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let wide = out_dir.join("wide.mp4");
+    let status = std::process::Command::new(tools_ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=4160x64:rate=10:duration=0.5")
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&wide)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let params = JobParams {
+        input: wide.to_string_lossy().into_owned(),
+        output_dir: out_dir.to_string_lossy().into_owned(),
+        mode: Mode::Scramble,
+        width: 4160,
+        height: 64,
+        tile: 32,
+        margin: 0,
+        seed: "wide".into(),
+        invert: false,
+        intro: false,
+        seed_in_intro: false,
+        gpu: true,
+        audio_ms: 0,
+        audio_mirror: false,
+    };
+    let result = run_job(&tools, &params, |_| {}).unwrap();
+    assert_eq!(result.encoder, "libx264");
+    if hardware_encoder(&tools).is_none() {
+        eprintln!("note: no hardware encoder here, the fallback was not exercised");
+    }
+}
