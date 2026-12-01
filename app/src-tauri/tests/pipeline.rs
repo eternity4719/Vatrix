@@ -497,3 +497,43 @@ fn a_tagged_file_still_reads_the_seed_from_its_intro() {
         Some(vatrix_core::seed_from_text("12345").to_string())
     );
 }
+
+/// Without an audio pass the sound is copied, but some codecs (WMV's wmav2,
+/// ADPCM) have no place in an MP4 and are re-encoded instead.
+#[test]
+fn audio_an_mp4_cannot_hold_is_re_encoded() {
+    let Ok(tools) = Tools::locate() else {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    };
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pipeline-wma-audio");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let source = out_dir.join("source.wmv");
+    let status = std::process::Command::new(tools_ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=64x64:rate=10:duration=1")
+        .args(["-f", "lavfi", "-i", "sine=sample_rate=44100:duration=1"])
+        .args(["-c:v", "mpeg4", "-c:a", "wmav2"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let params = JobParams {
+        input: source.to_string_lossy().into_owned(),
+        output_dir: out_dir.to_string_lossy().into_owned(),
+        mode: Mode::Scramble,
+        width: 64,
+        height: 64,
+        tile: 16,
+        margin: 0,
+        seed: "wma".into(),
+        invert: false,
+        intro: false,
+        seed_in_intro: false,
+        gpu: false,
+        audio_ms: 0,
+        audio_mirror: false,
+    };
+    let scrambled = run_job(&tools, &params, |_| {}).unwrap();
+    assert!(probe(&tools, &scrambled.output).unwrap().has_audio);
+}

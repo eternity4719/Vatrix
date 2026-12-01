@@ -343,6 +343,9 @@ pub struct VideoInfo {
     pub has_audio: bool,
     /// Channels in the first audio stream, 0 when the file has none.
     pub audio_channels: usize,
+    /// Codec of every audio stream, which a job without an audio pass copies.
+    #[serde(skip)]
+    audio_codecs: Vec<String>,
     color: ColorTags,
     pub hint: Option<PlanHint>,
 }
@@ -385,6 +388,11 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
     };
     let audio = streams.iter().find(|s| s["codec_type"] == "audio");
     let has_audio = audio.is_some();
+    let audio_codecs = streams
+        .iter()
+        .filter(|s| s["codec_type"] == "audio")
+        .map(|s| s["codec_name"].as_str().unwrap_or_default().to_string())
+        .collect();
     let audio_channels = audio.and_then(|s| s["channels"].as_u64()).unwrap_or(0) as usize;
 
     let text = |v: &serde_json::Value| v.as_str().map(str::to_string);
@@ -424,6 +432,7 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
         codec: text(&video["codec_name"]).unwrap_or_default(),
         has_audio,
         audio_channels,
+        audio_codecs,
         color: ColorTags {
             range: text(&video["color_range"]),
             space: text(&video["color_space"]),
@@ -1204,7 +1213,12 @@ pub fn run_job_with_preview(
         ])
         .args(["-framerate", &info.fps_rational, "-i", "-"])
         .args(["-i", &audio_input, "-map", "0:v", "-map", "1:a?"])
-        .args(audio_args(params, intro_frames > 0, audio_temp.is_some()))
+        .args(audio_args(
+            params,
+            &info,
+            intro_frames > 0,
+            audio_temp.is_some(),
+        ))
         .args(["-vf", &encode_filter])
         .args(video_codec_args(hw))
         .args(["-pix_fmt", "yuv420p"])
@@ -1349,16 +1363,29 @@ pub fn run_job_with_preview(
     })
 }
 
+/// Audio codecs an MP4 holds as they are.
+const MP4_AUDIO_CODECS: [&str; 7] = ["aac", "mp3", "ac3", "eac3", "alac", "opus", "flac"];
+
 /// Audio is copied untouched unless the intro shifts the timeline: then it is
 /// delayed (scramble) or trimmed (restore) by the intro length and re-encoded.
-fn audio_args(params: &JobParams, intro: bool, transformed: bool) -> Vec<String> {
+fn audio_args(params: &JobParams, info: &VideoInfo, intro: bool, transformed: bool) -> Vec<String> {
     let owned = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     if transformed {
         // The separate pass already trimmed or delayed the track.
         return owned(&["-c:a", "aac", "-b:a", "192k"]);
     }
     if !intro {
-        return owned(&["-c:a", "copy"]);
+        // WMV's wmav2 and ADPCM have no place in an MP4; raw PCM does, but few
+        // players and sites take it there.
+        let copyable = info
+            .audio_codecs
+            .iter()
+            .all(|codec| MP4_AUDIO_CODECS.contains(&codec.as_str()));
+        return owned(if copyable {
+            &["-c:a", "copy"]
+        } else {
+            &["-c:a", "aac", "-b:a", "192k"]
+        });
     }
     let ms = (intro::INTRO_SECONDS * 1000.0) as u32;
     let filter = match params.mode {
