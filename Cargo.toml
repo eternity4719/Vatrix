@@ -12,7 +12,7 @@ unsafe_code = "forbid"
 [dependencies]
 
 [workspace]
-members = ["app/src-tauri"]
+members = ["app/src-tauri", "pipeline"]
 
 # Tauri's size guideline; profiles only apply from the workspace root.
 [profile.release]

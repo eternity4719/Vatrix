@@ -1,0 +1,16 @@
+[package]
+name = "vatrix-pipeline"
+version = "1.1.0"
+description = "Vatrix's ffmpeg pipeline: probing, the QR intro, scrambling and restoring whole files"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+vatrix-core = { path = ".." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+qrcode = { version = "0.14.1", default-features = false }
+rqrr = { version = "0.11.0", default-features = false }

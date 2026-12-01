@@ -1,7 +1,7 @@
 // Builds the images the desktop app draws into the one-second intro, as QOI
 // (lossless, and small enough to decode in a few lines of Rust):
-//   app/src-tauri/assets/intro-logo.qoi   the icon master at 384×384
-//   app/src-tauri/assets/intro-title.qoi  "Vatrix" in white, cropped to its ink
+//   pipeline/assets/intro-logo.qoi   the icon master at 384×384
+//   pipeline/assets/intro-title.qoi  "Vatrix" in white, cropped to its ink
 // Run from the repository root after changing the icon master or the wordmark:
 //   node scripts/generate-intro-assets.mjs
 import { execFileSync } from 'node:child_process';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = new URL('../', import.meta.url);
 const path = (relative) => fileURLToPath(new URL(relative, root));
 const ffmpeg = path('tools/ffmpeg/ffmpeg.exe');
-const out = path('app/src-tauri/assets/');
+const out = path('pipeline/assets/');
 mkdirSync(out, { recursive: true });
 const encode = (rgba, width, height, name) => execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba',
   '-s', `${width}x${height}`, '-i', '-', '-frames:v', '1', '-c:v', 'qoi', `${out}${name}`], { input: rgba });

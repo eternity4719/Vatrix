@@ -3,14 +3,14 @@
 
 use std::path::Path;
 
-use vatrix_app_lib::ffmpeg::{
+use vatrix_pipeline::ffmpeg::{
     CANCELLED, JobControl, JobParams, Mode, PreviewParams, Tools, WorkSize, fit, hardware_encoder,
     probe, run_job, run_job_with_preview, scramble_preview,
 };
 
 const SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../target/experiment/d49672a5defc39413b8979e3dfb5f134-yuv420p/source.mp4"
+    "/../target/experiment/d49672a5defc39413b8979e3dfb5f134-yuv420p/source.mp4"
 );
 
 #[test]
@@ -105,7 +105,7 @@ fn padded_sources_scramble_to_the_work_size_and_restore_to_the_source_size() {
 }
 
 fn tools_ffmpeg() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ffmpeg/ffmpeg.exe")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg/ffmpeg.exe")
 }
 
 #[test]

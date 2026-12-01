@@ -1,7 +1,7 @@
 //! Synthetic SDR fixtures: range normalization, inversion, metadata and restore.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use vatrix_app_lib::ffmpeg::{JobParams, Mode, Tools, probe, run_job};
+use vatrix_pipeline::ffmpeg::{JobParams, Mode, Tools, probe, run_job};
 
 fn ffmpeg() -> PathBuf {
     let executable = if cfg!(windows) {
@@ -11,7 +11,7 @@ fn ffmpeg() -> PathBuf {
     };
     let folder = std::env::var_os("VATRIX_FFMPEG_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ffmpeg"));
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg"));
     let local = folder.join(executable);
     if local.is_file() {
         local

@@ -4129,20 +4129,29 @@ dependencies = [
 name = "vatrix-app"
 version = "1.1.0"
 dependencies = [
- "qrcode",
- "rqrr",
  "serde",
- "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "vatrix-core",
+ "vatrix-pipeline",
 ]
 
 [[package]]
 name = "vatrix-core"
 version = "1.1.0"
+
+[[package]]
+name = "vatrix-pipeline"
+version = "1.1.0"
+dependencies = [
+ "qrcode",
+ "rqrr",
+ "serde",
+ "serde_json",
+ "vatrix-core",
+]
 
 [[package]]
 name = "version-compare"

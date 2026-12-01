@@ -134,7 +134,7 @@ export interface FramePair {
   output: ImageData;
 }
 
-/** Wire format from src-tauri/src/preview.rs: four u16 sizes, then two RGBA blocks. */
+/** Wire format from pipeline/src/preview.rs: four u16 sizes, then two RGBA blocks. */
 function parseFramePair(buffer: ArrayBuffer): FramePair {
   const view = new DataView(buffer);
   const [inWidth, inHeight, outWidth, outHeight] = [0, 2, 4, 6].map((at) => view.getUint16(at, true));

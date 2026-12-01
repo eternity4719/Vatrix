@@ -4,16 +4,16 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use vatrix_app_lib::ffmpeg::{JobParams, Mode, Tools, probe, run_job, scramble_audio};
 use vatrix_core::MIRROR_STREAM_LATENCY;
+use vatrix_pipeline::ffmpeg::{JobParams, Mode, Tools, probe, run_job, scramble_audio};
 
 const SAMPLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../target/experiment/d49672a5defc39413b8979e3dfb5f134-yuv420p/source.mp4"
+    "/../target/experiment/d49672a5defc39413b8979e3dfb5f134-yuv420p/source.mp4"
 );
 
 fn ffmpeg() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ffmpeg/ffmpeg.exe")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg/ffmpeg.exe")
 }
 
 /// Every audio sample of `path` as interleaved 16-bit stereo at 48 kHz.

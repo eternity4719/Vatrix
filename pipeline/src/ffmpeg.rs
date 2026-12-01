@@ -52,7 +52,7 @@ impl Tools {
         {
             candidates.push(dir);
         }
-        candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ffmpeg"));
+        candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg"));
         for dir in candidates {
             let tools = Self {
                 ffmpeg: dir.join(exe_name("ffmpeg")),
@@ -83,15 +83,18 @@ fn exe_name(base: &str) -> String {
     }
 }
 
+#[cfg(windows)]
 fn command(program: &Path) -> Command {
+    use std::os::windows::process::CommandExt;
     let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Keep child consoles from flashing up in front of the window.
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
+    // Keep child consoles from flashing up in front of the window.
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     command
+}
+
+#[cfg(not(windows))]
+fn command(program: &Path) -> Command {
+    Command::new(program)
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

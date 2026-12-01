@@ -1,10 +1,8 @@
-//! Tauri shell around `vatrix_core`. Commands are the only surface the
-//! frontend sees; keep them thin and let `ffmpeg.rs` and the core crate do
-//! the work.
+//! Tauri shell around `vatrix_pipeline` and `vatrix_core`. Commands are the
+//! only surface the frontend sees; keep them thin and let the pipeline crate
+//! (shared with the command line) and the core crate do the work.
 
-pub mod ffmpeg;
-pub mod intro;
-pub mod preview;
+use vatrix_pipeline::ffmpeg;
 
 use std::sync::{Arc, Mutex};
 

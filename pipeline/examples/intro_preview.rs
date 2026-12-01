@@ -4,14 +4,14 @@
 
 use std::process::{Command, Stdio};
 
-use vatrix_app_lib::intro::render_frame;
 use vatrix_core::{IntroHeader, Yuv420Layout};
+use vatrix_pipeline::intro::render_frame;
 
 fn main() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/intro-preview");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/intro-preview");
     std::fs::create_dir_all(&dir).unwrap();
     let ffmpeg =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ffmpeg/ffmpeg.exe");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg/ffmpeg.exe");
     let header = IntroHeader {
         width: 2560,
         height: 1370,

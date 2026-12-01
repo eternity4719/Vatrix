@@ -6,11 +6,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use vatrix_app_lib::ffmpeg::{JobParams, Mode, Tools, probe, run_job};
+use vatrix_pipeline::ffmpeg::{JobParams, Mode, Tools, probe, run_job};
 
 fn ffmpeg_dir() -> PathBuf {
     std::env::var("VATRIX_FFMPEG_DIR").map_or_else(
-        |_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ffmpeg"),
+        |_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/ffmpeg"),
         PathBuf::from,
     )
 }
