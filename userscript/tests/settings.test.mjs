@@ -49,6 +49,10 @@ test('page identity changes for a new video or part, not a quality setting', () 
   assert.equal(videoPageKey('https://www.bilibili.com/video/BVtest/?qn=80'), '/video/BVtest/?p=1');
   assert.equal(videoPageKey('https://www.bilibili.com/video/BVtest/?p=2'), '/video/BVtest/?p=2');
   assert.equal(videoPageKey('https://www.bilibili.com/'), null);
+  // List playback (watch later, favourites) is the same video as its own page.
+  assert.equal(videoPageKey('https://www.bilibili.com/list/watchlater?oid=1&bvid=BVtest&p=2'), '/video/BVtest/?p=2');
+  assert.equal(videoPageKey('https://www.bilibili.com/list/ml123?bvid=BVtest'), '/video/BVtest/?p=1');
+  assert.equal(videoPageKey('https://www.bilibili.com/list/ml123'), null);
   // YouTube: the video id only; playlist position and timestamps are the same video.
   assert.equal(videoPageKey('https://www.youtube.com/watch?v=abc123XYZ_-'), 'youtube:abc123XYZ_-');
   assert.equal(videoPageKey('https://www.youtube.com/watch?v=abc123XYZ_-&list=PL1&index=3&t=42s'), 'youtube:abc123XYZ_-');

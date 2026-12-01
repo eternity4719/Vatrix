@@ -23,6 +23,7 @@ const metadata = `// ==UserScript==
 // @icon         data:image/png;base64,${icon32.toString('base64')}
 // @icon64       ${iconUrl}
 // @match        https://www.bilibili.com/video/*
+// @match        https://www.bilibili.com/list/*
 // @match        https://www.youtube.com/*
 // @run-at       document-idle
 // @noframes

@@ -11,7 +11,8 @@
    油猴会弹出安装页。脚本带 `@updateURL`，之后发布新版会自动更新。
    也可以在油猴管理器中新建脚本，把 `userscript/vatrix.user.js` 的**完整内容**粘贴进去并保存；不要同时启用两份副本。
    0.3.7 起脚本名改为 **Vatrix**：油猴按名称识别脚本，装新版后要手动删掉旧的「Vatrix Bilibili Restorer」。
-2. 打开或刷新 `https://www.bilibili.com/video/*` 或 `https://www.youtube.com/watch?v=…` 视频页。
+2. 打开或刷新 `https://www.bilibili.com/video/*` 或 `https://www.youtube.com/watch?v=…` 视频页；
+   B 站的稍后再看、收藏夹「播放全部」、合集列表（`https://www.bilibili.com/list/*`）也可以。
    带 Vatrix 片头的视频会自动开启还原，什么都不用点。
 3. 需要手动时点击 **Vatrix** 入口（B 站在**分享右侧**，YouTube 在**点赞左侧**；开启还原时变蓝），在弹出的面板里操作：
    - 最上面的**画面还原**开关随时开关还原，下面一行是当前状态；

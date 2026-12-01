@@ -161,6 +161,10 @@ export function forgetPageSettings(pages, key) {
 export function videoPageKey(href) {
   const url = new URL(href);
   if (url.pathname.startsWith('/video/')) return `${url.pathname}?p=${url.searchParams.get('p') ?? '1'}`;
+  // Bilibili list playback (watch later, favourites, collections) names the video in
+  // `bvid`: the same key as its own page, so both share what was remembered.
+  const bvid = url.pathname.startsWith('/list/') ? url.searchParams.get('bvid') : null;
+  if (bvid) return `/video/${bvid}/?p=${url.searchParams.get('p') ?? '1'}`;
   // YouTube: the video id alone; playlists, timestamps and the like do not change the video.
   const id = url.pathname === '/watch' ? url.searchParams.get('v') : null;
   return id ? `youtube:${id}` : null;
