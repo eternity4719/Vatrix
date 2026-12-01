@@ -110,6 +110,13 @@ test('the desktop share text imports back to the very same settings', () => {
   const spaced = shareText({ ...plan, seed: '我的 密码' });
   assert.equal(spaced.seedOmitted, true);
   assert.doesNotMatch(spaced.text, /seed 我的/);
+  // A leading separator the pattern swallows, or a space it stops at: never written.
+  for (const seed of ['=abc', '：abc', 'a﻿b', 'a　b']) assert.equal(shareText({ ...plan, seed }).seedOmitted, true, seed);
+  // What is written always reads back whole.
+  for (const seed of ['a\u0085b', 'x=y', '密码123']) {
+    const { text } = shareText({ ...plan, seed });
+    assert.equal(validateSettings(descriptionSettings(text), defaults).seed, seed, seed);
+  }
 });
 
 test('the audio mirror can be stated in a description or URL, otherwise it follows the defaults', () => {

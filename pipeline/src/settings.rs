@@ -82,11 +82,14 @@ pub struct SharePlan<'a> {
 /// userscript/src/settings.js writes the same), then where to get the script.
 /// A seed that is not one word is left out; the flag says so.
 pub fn share_text(plan: &SharePlan) -> (String, bool) {
+    // The userscript's import reads `seed\s*[:：=]?\s*([^\s，,；;]+)`: a seed with those
+    // characters, or starting with a separator the pattern swallows, would not come back whole.
     let seed_fits = !plan.seed.is_empty()
+        && !plan.seed.starts_with([':', '：', '='])
         && !plan
             .seed
             .chars()
-            .any(|c| c.is_whitespace() || "，,；;".contains(c));
+            .any(|c| js_space(c) || "，,；;".contains(c));
     let mut fields = vec![
         format!("原始宽 {}，高 {}", plan.width, plan.height),
         format!("tile {}", plan.tile),
@@ -105,6 +108,22 @@ pub fn share_text(plan: &SharePlan) -> (String, bool) {
         "装 Vatrix 油猴脚本后打开播放页即可还原：{SCRIPT_URL}"
     ));
     (lines.join("\n"), !seed_fits)
+}
+
+/// Exactly what `\s` matches in a JavaScript pattern, which is what the
+/// userscript reads with; Rust's `char::is_whitespace` differs (U+0085, U+FEFF).
+fn js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+    )
 }
 
 #[cfg(test)]
@@ -155,9 +174,28 @@ mod tests {
         );
         let (spaced, omitted) = share_text(&SharePlan {
             seed: "我的 密码",
-            ..plan
+            ..plan.clone()
         });
         assert!(omitted);
         assert!(!spaced.contains("seed 我的"));
+        // The import would read "abc" back, or stop at the invisible U+FEFF.
+        for seed in ["=abc", "：abc", "a\u{feff}b", "a\u{3000}b"] {
+            assert!(
+                share_text(&SharePlan {
+                    seed,
+                    ..plan.clone()
+                })
+                .1,
+                "{seed:?}"
+            );
+        }
+        // U+0085 is whitespace to Rust but not to the import: it comes back whole.
+        assert!(
+            !share_text(&SharePlan {
+                seed: "a\u{85}b",
+                ..plan
+            })
+            .1
+        );
     }
 }

@@ -11117,7 +11117,9 @@ const SCRIPT_URL = 'https://github.com/WJZ-P/Vatrix/releases/latest/download/vat
  * punctuation cannot be one description word; it is left out and said so.
  */
 function shareText({ width, height, tile, margin, seed, invert, audioMirror }) {
-  const seedFits = seed !== '' && !/[\s，,；;]/u.test(seed);
+  // The import reads `seed\s*[:：=]?\s*([^\s，,；;]+)`: a seed with those characters, or
+  // starting with a separator the pattern swallows, would not come back whole.
+  const seedFits = seed !== '' && !/[\s，,；;]/u.test(seed) && !/^[:：=]/u.test(seed);
   const fields = [`原始宽 ${width}，高 ${height}`, `tile ${tile}`, `margin ${margin}`];
   if (seedFits) fields.push(`seed ${seed}`);
   fields.push(`反色=${invert ? 1 : 0}`, `音频翻转=${audioMirror ? 1 : 0}`);
