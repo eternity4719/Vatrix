@@ -223,6 +223,21 @@ function App() {
         }).text
       : null;
 
+  /** Back to the shipped settings, keeping the output folder. Asks first: the seed goes too. */
+  async function resetSettings() {
+    const seedLine =
+      settings.seed === DEFAULT_SETTINGS.seed
+        ? ""
+        : `\n\n现在的 seed 是：${settings.seed}\n用它加密过的视频要用它才能解密，没记下的话先复制保存。`;
+    const reset = await ask(`除了输出目录，所有参数都换回默认值，seed 也会变回默认的 ${DEFAULT_SETTINGS.seed}。${seedLine}`, {
+      title: "恢复默认设置？",
+      kind: "warning",
+      okLabel: "恢复默认",
+      cancelLabel: "取消",
+    });
+    if (reset) setSettings((current) => ({ ...DEFAULT_SETTINGS, outputDir: current.outputDir }));
+  }
+
   /** An edit in the panel goes to whoever owns the value: the file or the saved settings. */
   function changePlan(next: PlanSettings) {
     const fileKeys = Object.keys(fileSettings ?? {}) as (keyof PlanSettings)[];
@@ -269,6 +284,7 @@ function App() {
               hasFile={Boolean(info)}
               locked={Boolean(info?.hint)}
               seedFromFile={info?.hint ? Boolean(info.hint.seed) : null}
+              onReset={resetSettings}
               onChange={changePlan}
             />
           </SettingsColumn>

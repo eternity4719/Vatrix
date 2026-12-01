@@ -34,6 +34,11 @@ const SeedRow = styled.div`
   }
 `;
 
+const ResetRow = styled.div`
+  display: flex;
+  justify-content: flex-end;
+`;
+
 /** How the grid falls on the loaded video: the count of cells, and the upload size when it differs. */
 const GridInfo = styled.div`
   display: flex;
@@ -115,10 +120,11 @@ interface Props {
   locked: boolean;
   /** For a scrambled file: whether its intro carried the seed. Null for any other file. */
   seedFromFile: boolean | null;
+  onReset: () => void;
 }
 
 /** Every setting that decides how a video is scrambled, in one list. */
-export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile }: Props) {
+export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, onReset }: Props) {
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // undefined while detecting, null when no hardware encoder initialises.
@@ -271,6 +277,11 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile }:
           旧版文件：音频还做了 {settings.audioMs} ms 分块倒放{settings.audio ? "和频谱翻转" : ""}，解密时一并还原。
         </Note>
       )}
+      <ResetRow>
+        <Button variant="ghost" size="small" onClick={onReset}>
+          恢复默认设置
+        </Button>
+      </ResetRow>
     </Card>
   );
 }
