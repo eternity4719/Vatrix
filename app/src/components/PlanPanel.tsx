@@ -145,7 +145,12 @@ export function PlanPanel({ settings, onChange, hasFile, locked }: Props) {
         {...TILE_RANGE}
         disabled={locked}
         onChange={(value) => set({ tile: value })}
-        description="画面被切成的方块的边长。越小打乱得越碎，越认不出原画面；但方块边缘越多，平台转码后的接缝也越明显。"
+        description={
+          // One line, so the switches below stay in view; the full reasoning on hover.
+          <span title="画面被切成的方块的边长。越小打乱得越碎，越认不出原画面；但方块边缘越多，平台转码后的接缝也越明显。">
+            越小打乱越碎，但转码后接缝越明显
+          </span>
+        }
       />
       <Slider
         label="margin · 方块护边"
@@ -154,7 +159,11 @@ export function PlanPanel({ settings, onChange, hasFile, locked }: Props) {
         {...MARGIN_RANGE}
         disabled={locked}
         onChange={(value) => set({ margin: value })}
-        description="每个方块四周多带的一圈像素，用来吸收平台转码在方块边缘造成的接缝。越大接缝越少，但上传的画面也越大：平台会把超出清晰度档位的画面缩小、码率也被摊薄，还原出来反而更糊。0 表示不加。"
+        description={
+          <span title="每个方块四周多带的一圈像素，用来吸收平台转码在方块边缘造成的接缝。越大接缝越少，但上传的画面也越大：平台会把超出清晰度档位的画面缩小、码率也被摊薄，还原出来反而更糊。0 表示不加。">
+            吸收转码接缝；越大上传画面越大，可能更糊
+          </span>
+        }
       />
       {locked && (
         <Note data-tone="muted">tile、margin、反色、片头和音频翻转都取自这个加密文件，解密和播放都按它来，不能修改。</Note>

@@ -193,6 +193,13 @@ const SliderBlock = styled.div`
     color: var(--text-3);
   }
 
+  /* A short description whose full text waits on hover. */
+  .description [title] {
+    cursor: help;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
+
   &[data-disabled="true"] input {
     opacity: 0.4;
     cursor: default;
