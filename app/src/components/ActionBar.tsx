@@ -157,6 +157,8 @@ interface Props {
   outputDir: string;
   onOutputDir: (dir: string) => void;
   canRun: boolean;
+  /** The loaded file carries Vatrix parameters, so it can only be restored. */
+  scrambled: boolean;
   job: JobState;
   onRun: (mode: Mode) => void;
   onPause: (paused: boolean) => void;
@@ -164,7 +166,7 @@ interface Props {
 }
 
 /** Where results go, how the current job is doing, and the two things the app does. */
-export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause, onCancel }: Props) {
+export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, onRun, onPause, onCancel }: Props) {
   async function pickDir() {
     const chosen = await open({ directory: true, multiple: false, defaultPath: outputDir || undefined });
     if (typeof chosen === "string") onOutputDir(chosen);
@@ -213,7 +215,12 @@ export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause,
       </div>
     );
   } else {
-    status = <span className="hint">{canRun ? "参数确认后，选择加密或解密" : "先在左侧选择一个视频"}</span>;
+    const hint = !canRun
+      ? "先在左侧选择一个视频"
+      : scrambled
+        ? "这是加密过的视频，参数已读出，点「解密还原」"
+        : "参数确认后，点「加密打乱」";
+    status = <span className="hint">{hint}</span>;
   }
 
   return (
@@ -244,10 +251,23 @@ export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause,
             </Button>
           </>
         )}
-        <Button variant="violet" size="large" disabled={!canRun || busy} onClick={() => onRun("restore")}>
+        {/* Each file goes one way only: restoring a plain video or scrambling a scrambled one gives garbage. */}
+        <Button
+          variant="violet"
+          size="large"
+          disabled={!canRun || busy || !scrambled}
+          title={canRun && !scrambled ? "这个视频没有 Vatrix 参数，不是加密过的视频" : undefined}
+          onClick={() => onRun("restore")}
+        >
           解密还原
         </Button>
-        <Button variant="primary" size="large" disabled={!canRun || busy} onClick={() => onRun("scramble")}>
+        <Button
+          variant="primary"
+          size="large"
+          disabled={!canRun || busy || scrambled}
+          title={canRun && scrambled ? "这个视频已经加密过了" : undefined}
+          onClick={() => onRun("scramble")}
+        >
           加密打乱
         </Button>
       </Actions>

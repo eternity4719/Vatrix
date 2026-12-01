@@ -224,6 +224,7 @@ function App() {
           outputDir={settings.outputDir}
           onOutputDir={(outputDir) => setSettings((current) => ({ ...current, outputDir }))}
           canRun={Boolean(file && info)}
+          scrambled={Boolean(info?.hint)}
           job={job}
           onRun={run}
           onPause={pause}
