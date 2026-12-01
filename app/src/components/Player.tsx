@@ -260,7 +260,11 @@ export function Player({
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
   const [inIntro, setInIntro] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Kept apart: rebuilding the restorer must not clear why the video itself
+  // will not play, and a restore error means nothing once restoring is off.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const error = loadError ?? (restore ? restoreError : null);
   const [audioNote, setAudioNote] = useState<string | null>(null);
   const introSeconds = (info.hint?.intro_ms ?? 0) / 1000;
   const { width, height, tile, margin, seed, invert, audioMirror, audioMs } = params;
@@ -268,10 +272,10 @@ export function Player({
   useEffect(() => {
     let alive = true;
     setUrl(null);
-    setError(null);
+    setLoadError(null);
     playbackUrl(path)
       .then((next) => alive && setUrl(next))
-      .catch((reason) => alive && setError(String(reason)));
+      .catch((reason) => alive && setLoadError(String(reason)));
     return () => {
       alive = false;
     };
@@ -288,9 +292,9 @@ export function Player({
       element.height = height;
       restorer.current = createRestorer(gl, { width, height, tile, margin, seed, invert });
       setRestorerReady(true);
-      setError(null);
+      setRestoreError(null);
     } catch (reason) {
-      setError(`无法还原：${reason instanceof Error ? reason.message : reason}`);
+      setRestoreError(`无法还原：${reason instanceof Error ? reason.message : reason}`);
     }
     return () => {
       restorer.current?.destroy();
@@ -313,7 +317,7 @@ export function Player({
       try {
         restorer.current.draw(element);
       } catch (reason) {
-        setError(`还原失败：${reason instanceof Error ? reason.message : reason}`);
+        setRestoreError(`还原失败：${reason instanceof Error ? reason.message : reason}`);
       }
     };
     const frame = () => {
@@ -361,7 +365,7 @@ export function Player({
   const togglePlay = () => {
     const element = video.current;
     if (!element) return;
-    if (element.paused) element.play().catch((reason) => setError(`无法播放：${reason}`));
+    if (element.paused) element.play().catch((reason) => setLoadError(`无法播放：${reason}`));
     else element.pause();
   };
   const seekBy = (seconds: number) => {
@@ -404,7 +408,7 @@ export function Player({
             }}
             onError={(e) => {
               const code = e.currentTarget.error?.code;
-              setError(
+              setLoadError(
                 code === 4
                   ? `WebView 无法直接播放这个视频（${info.codec.toUpperCase()}）。可以先用「解密还原」导出再看。`
                   : `视频加载失败（错误 ${code ?? "?"}）`,
