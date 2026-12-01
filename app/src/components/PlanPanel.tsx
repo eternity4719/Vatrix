@@ -3,7 +3,6 @@ import { styled } from "@linaria/react";
 
 import { type EncoderInfo, type PlanPreview, hardwareEncoder, planPreview } from "../ipc";
 import { Badge, Button, Card, CardTitle, Field, Input, Label, Note, Slider, Switch } from "./ui";
-import defaultSettings from "../default-settings.json";
 
 /** The values the sliders offer; every one of them is valid for the core (even, margin ≤ 98). */
 export const TILE_RANGE = { min: 16, max: 256, step: 16 };
@@ -13,9 +12,6 @@ export const MARGIN_RANGE = { min: 0, max: 32, step: 4 };
 export function snapToRange(value: number, { min, max, step }: { min: number; max: number; step: number }): number {
   return Math.min(max, Math.max(min, min + Math.round((value - min) / step) * step));
 }
-
-/** Every install starts from this seed, the script's default too, so it keeps nothing private. */
-const DEFAULT_SEED = defaultSettings.seed;
 
 /** Twelve random digits, the first never 0: a number seed, which the intro QR can carry as is. */
 function randomSeed(): string {
@@ -214,9 +210,6 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, o
             </Button>
           )}
         </SeedRow>
-        {!locked && settings.seed === DEFAULT_SEED && !(settings.intro && settings.seedInIntro) && (
-          <Note data-tone="error">这是默认 seed，装了脚本的人都知道它，等于没设密码；点「随机」换一个。</Note>
-        )}
         {seedFromFile === true && <Note data-tone="muted">seed 已从这个视频的片头二维码读出。</Note>}
         {seedFromFile === false && (
           <Note>这个视频的片头里没有 seed，现在填的是你自己的；不是你加密的视频，请改成发布者给的 seed。</Note>
