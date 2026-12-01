@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use vatrix_app_lib::ffmpeg::{
-    CANCELLED, JobControl, JobParams, Mode, Tools, WorkSize, fit, hardware_encoder, probe, run_job,
-    run_job_with_preview,
+    CANCELLED, JobControl, JobParams, Mode, PreviewParams, Tools, WorkSize, fit, hardware_encoder,
+    probe, run_job, run_job_with_preview, scramble_preview,
 };
 
 const SAMPLE: &str = concat!(
@@ -648,4 +648,51 @@ fn an_hdr_source_is_scrambled_without_inversion() {
         .hint
         .expect("hint");
     assert!(!hint.invert);
+}
+
+/// The preview scrambles one frame with the settings as they are, before any
+/// job runs: the original at the source size and the scrambled upload size.
+#[test]
+fn the_preview_pairs_a_frame_with_its_scrambled_self() {
+    let Ok(tools) = Tools::locate() else {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    };
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pipeline-preview");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let source = out_dir.join("source.mp4");
+    let status = std::process::Command::new(tools_ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=300x200:rate=10:duration=2")
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let params = |seed: &str| PreviewParams {
+        input: source.to_string_lossy().into_owned(),
+        seconds: 1.0,
+        width: 300,
+        height: 200,
+        tile: 32,
+        margin: 4,
+        seed: seed.into(),
+        invert: false,
+    };
+    let pair = scramble_preview(&tools, &params("a")).unwrap();
+    let side = |at: usize| u16::from_le_bytes([pair[at], pair[at + 1]]) as usize;
+    // Padded to 320×224, then 40-pixel blocks: 400×280 uploaded.
+    assert_eq!([side(0), side(2), side(4), side(6)], [320, 224, 400, 280]);
+    assert_eq!(pair.len(), 8 + (320 * 224 + 400 * 280) * 4);
+    let other = scramble_preview(&tools, &params("b")).unwrap();
+    assert_eq!(
+        pair[..8 + 320 * 224 * 4],
+        other[..8 + 320 * 224 * 4],
+        "same frame"
+    );
+    assert_ne!(
+        pair[8 + 320 * 224 * 4..],
+        other[8 + 320 * 224 * 4..],
+        "another seed, another order"
+    );
 }

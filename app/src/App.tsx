@@ -338,6 +338,11 @@ function App() {
               }}
               onFile={onFile}
               playRequest={playRequest}
+              previewPlan={
+                info && !info.hint && !manual
+                  ? { width: plan.width, height: plan.height, tile: plan.tile, margin: plan.margin, seed: plan.seed, invert: plan.invert }
+                  : null
+              }
             />
           </SourceColumn>
           <SettingsColumn>

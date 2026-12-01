@@ -96,6 +96,18 @@ async fn snapshot(path: String, seconds: f64) -> Result<Response, String> {
     Ok(Response::new(png))
 }
 
+/// One frame and the same frame scrambled with the given plan, see
+/// [`ffmpeg::scramble_preview`]; raw bytes in the job preview's format.
+#[tauri::command]
+async fn scramble_preview(params: ffmpeg::PreviewParams) -> Result<Response, String> {
+    let pair = tauri::async_runtime::spawn_blocking(move || {
+        ffmpeg::scramble_preview(&Tools::locate()?, &params)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Response::new(pair))
+}
+
 /// A video handed to the app at launch: the first CLI argument (so "open
 /// with" and dropping a file onto the executable work) or `VATRIX_OPEN`.
 #[tauri::command]
@@ -194,6 +206,7 @@ pub fn run() {
             run_job,
             set_job_paused,
             cancel_job,
+            scramble_preview,
             allow_playback,
             hardware_encoder
         ])

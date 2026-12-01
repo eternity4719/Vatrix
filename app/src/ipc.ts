@@ -183,6 +183,23 @@ export async function playbackUrl(path: string): Promise<string> {
 }
 
 /** A blob URL for one frame of `path`; revoke it when done. */
+/** One moment of a source and the plan to try on it, see `scramblePreview`. */
+export interface PreviewParams {
+  input: string;
+  seconds: number;
+  width: number;
+  height: number;
+  tile: number;
+  margin: number;
+  seed: string;
+  invert: boolean;
+}
+
+/** The frame at `seconds` and the same frame scrambled with the plan, before any job runs. */
+export async function scramblePreview(params: PreviewParams): Promise<FramePair> {
+  return parseFramePair(await invoke<ArrayBuffer>("scramble_preview", { params }));
+}
+
 export async function snapshotUrl(path: string, seconds: number): Promise<string> {
   const bytes = await invoke<ArrayBuffer>("snapshot", { path, seconds });
   return URL.createObjectURL(new Blob([bytes], { type: "image/png" }));

@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { styled } from "@linaria/react";
 
-import { type FramePair, type Mode, type VideoInfo, snapshotUrl } from "../ipc";
+import { type FramePair, type Mode, type PreviewParams, type VideoInfo, scramblePreview, snapshotUrl } from "../ipc";
 import { type PlayParams, Player } from "./Player";
 import { Badge, Button, Card, Note } from "./ui";
 
@@ -302,6 +302,8 @@ interface Props {
   onFile: (path: string) => void;
   /** Bumped to switch to the player, e.g. for a file just loaded to be watched restored. */
   playRequest: number;
+  /** For a file still to scramble: the plan to preview on the current frame. Null otherwise. */
+  previewPlan: Omit<PreviewParams, "input" | "seconds"> | null;
 }
 
 /** The frame preview: the stage and its timeline. */
@@ -361,13 +363,20 @@ function clock(seconds: number): string {
 }
 
 /**
- * A frame of `path` at `seconds`, as a blob URL. Requests never pile up while
- * the timeline is dragged: one runs at a time and only the newest wish is
- * fetched next.
+ * What `load` gives for the newest `request` (`key` names it). Requests never
+ * pile up while a slider or the timeline is dragged: one runs at a time and
+ * only the newest wish is fetched next. The last result stays while requests
+ * change within one `source` file, never into another; `discard` releases a
+ * result once dropped or replaced. A failure keeps the last result.
  */
-function useSnapshot(path: string | null, seconds: number): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-  const wanted = useRef<{ path: string; seconds: number } | null>(null);
+function useNewest<Q extends { source: string }, R>(
+  request: Q | null,
+  key: string,
+  load: (request: Q) => Promise<R>,
+  discard: (result: R) => void = () => {},
+): { result: R | null; error: string | null } {
+  const [state, setState] = useState<{ result: R | null; error: string | null }>({ result: null, error: null });
+  const wanted = useRef<Q | null>(null);
   const busy = useRef(false);
   const alive = useRef(true);
 
@@ -378,41 +387,61 @@ function useSnapshot(path: string | null, seconds: number): string | null {
     };
   }, []);
 
-  // The last picture stays while scrubbing within a file, never into another one.
-  const current = useRef(path);
+  const source = request?.source ?? null;
+  const current = useRef(source);
   useEffect(() => {
-    current.current = path;
-    setUrl(null);
-  }, [path]);
+    current.current = source;
+    setState({ result: null, error: null });
+  }, [source]);
 
   useEffect(() => {
-    wanted.current = path ? { path, seconds } : null;
-    if (!path) return;
-    if (busy.current) return;
+    wanted.current = request;
+    if (!request || busy.current) return;
     busy.current = true;
     (async () => {
       while (wanted.current && alive.current) {
         const next = wanted.current;
         wanted.current = null;
+        // Asked before the file changed: a result about the previous file.
+        const stale = () => !alive.current || next.source !== current.current;
         try {
-          const fresh = await snapshotUrl(next.path, next.seconds);
-          // Requested before the file changed: a frame of the previous file.
-          if (!alive.current || next.path !== current.current) URL.revokeObjectURL(fresh);
-          else setUrl(fresh);
-        } catch {
-          // A frame past the end, or a file that went away: keep the last picture.
+          const fresh = await load(next);
+          if (stale()) discard(fresh);
+          else setState({ result: fresh, error: null });
+        } catch (reason) {
+          if (!stale()) setState((last) => ({ result: last.result, error: String(reason) }));
         }
       }
       busy.current = false;
     })();
-  }, [path, seconds]);
+    // `key` stands for the request's contents.
+  }, [key]);
 
-  // Each picture's blob URL is released once the next one replaces it.
+  const result = state.result;
   useEffect(() => () => {
-    if (url) URL.revokeObjectURL(url);
-  }, [url]);
+    if (result !== null) discard(result);
+  }, [result]);
 
-  return url;
+  return state;
+}
+
+/** A frame of `path` at `seconds`, as a blob URL; past the end or gone, the last picture stays. */
+function useSnapshot(path: string | null, seconds: number): string | null {
+  return useNewest(
+    path ? { source: path, seconds } : null,
+    `${path}@${seconds}`,
+    (request) => snapshotUrl(request.source, request.seconds),
+    (url) => URL.revokeObjectURL(url),
+  ).result;
+}
+
+/** The frame at the preview time and the same frame scrambled with `plan`, before any job runs. */
+function useScramblePreview(params: PreviewParams | null): { result: FramePair | null; error: string | null } {
+  return useNewest(
+    params ? { ...params, source: params.input } : null,
+    params ? JSON.stringify(params) : "",
+    ({ source: _, ...request }) => scramblePreview(request),
+  );
 }
 
 /** Stack the pair when that shows the frames larger, else put them side by side. */
@@ -447,7 +476,7 @@ function LiveCanvas({ image }: { image: ImageData }) {
 }
 
 /** The video being worked on: a drop target while empty, then its details and live or scrubbable frames. */
-export function SourcePanel({ file, info, error, job, outputOffset, playParams, onFile, playRequest }: Props) {
+export function SourcePanel({ file, info, error, job, outputOffset, playParams, onFile, playRequest, previewPlan }: Props) {
   const [dragging, setDragging] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [view, setView] = useState<"frames" | "play">("frames");
@@ -463,6 +492,9 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
 
   const inputUrl = useSnapshot(file && info ? file : null, seconds);
   const outputUrl = useSnapshot(!job.running ? job.output : null, Math.max(0, seconds + outputOffset));
+  // Before the first job: the frame scrambled as the panel stands, so tile and margin can be judged by eye.
+  const previewing = Boolean(previewPlan && info) && !job.running && !job.output;
+  const preview = useScramblePreview(previewing && file && previewPlan ? { input: file, seconds, ...previewPlan } : null);
   const { ref: stageRef, layout } = useLayout(info ? info.width / info.height : 16 / 9);
 
   // Read by the drop listener, which is registered once: a file dropped
@@ -527,7 +559,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
   const name = file.split(/[\\/]/).pop() ?? file;
   const scrambledInput = job.mode ? job.mode === "restore" : Boolean(info?.hint);
   const labels = scrambledInput ? ["加密画面", "还原后"] : ["原画面", "加密后"];
-  const paired = job.running || Boolean(job.output);
+  const paired = job.running || Boolean(job.output) || previewing;
   const placeholder = error ? "无法读取这个文件" : "正在读取…";
 
   return (
@@ -593,7 +625,19 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
               <figcaption>{labels[0]}</figcaption>
               {inputUrl ? <img src={inputUrl} alt={labels[0]} /> : <span className="placeholder">{placeholder}</span>}
             </Slot>
-            {paired && (
+            {previewing && (
+              <Slot>
+                <figcaption>加密后（预览）</figcaption>
+                {preview.result ? (
+                  <LiveCanvas image={preview.result.output} />
+                ) : (
+                  <span className="placeholder" title={preview.error ?? undefined}>
+                    {preview.error ? "预览生成失败" : "正在生成…"}
+                  </span>
+                )}
+              </Slot>
+            )}
+            {paired && !previewing && (
               <Slot>
                 <figcaption>{labels[1]}</figcaption>
                 {outputUrl ? <img src={outputUrl} alt={labels[1]} /> : <span className="placeholder">正在读取…</span>}

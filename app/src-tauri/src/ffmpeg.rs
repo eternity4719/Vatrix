@@ -1099,6 +1099,96 @@ impl JobControl {
     }
 }
 
+/// The plan for a source size: it runs on the size padded to whole tiles.
+fn seeded_plan(
+    width: usize,
+    height: usize,
+    tile: usize,
+    margin: usize,
+    seed: &str,
+) -> Result<(WorkSize, Yuv420Plan), String> {
+    let work = fit(width, height, tile);
+    let layout = Yuv420Layout::packed(work.width, work.height).map_err(|e| e.to_string())?;
+    let tile_count = (work.width / tile.max(1)) * (work.height / tile.max(1));
+    let permutation = seeded_permutation(tile_count, seed_from_text(seed));
+    let plan =
+        Yuv420Plan::new(layout, tile, tile, margin, &permutation).map_err(|e| e.to_string())?;
+    Ok((work, plan))
+}
+
+/// Decoder filter that pads a source to its work size with replicated edge pixels.
+fn pad_filter(work: WorkSize) -> String {
+    if work.pad_right == 0 && work.pad_bottom == 0 {
+        return "null".to_string();
+    }
+    format!(
+        "pad={}:{}:0:0,fillborders=right={}:bottom={}:mode=smear",
+        work.width, work.height, work.pad_right, work.pad_bottom
+    )
+}
+
+/// Normalize BEFORE applying the limited-range complement. This also handles
+/// platform transcodes that changed range; never interpret full-range bytes
+/// as TV-range YUV. Keep the disabled path exactly as before.
+fn with_inversion_range(filter: String, invert: bool) -> String {
+    if !invert {
+        return filter;
+    }
+    format!("{filter},scale=in_range=auto:out_range=tv,format=yuv420p")
+}
+
+/// What the scramble preview needs: one moment of a source and the plan to try on it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewParams {
+    pub input: String,
+    pub seconds: f64,
+    pub width: usize,
+    pub height: usize,
+    pub tile: usize,
+    pub margin: usize,
+    pub seed: String,
+    pub invert: bool,
+}
+
+/// One frame of a source and the same frame scrambled with `params`, as a
+/// [`preview::pair`]: what tile, margin and seed do, before anything is encoded.
+pub fn scramble_preview(tools: &Tools, params: &PreviewParams) -> Result<Vec<u8>, String> {
+    check_geometry(params.width, params.height, params.tile, params.margin)?;
+    let (work, plan) = seeded_plan(
+        params.width,
+        params.height,
+        params.tile,
+        params.margin,
+        &params.seed,
+    )?;
+    let (original, scrambled) = (plan.original_layout(), plan.scrambled_layout());
+    let filter = with_inversion_range(pad_filter(work), params.invert);
+    let output = command(&tools.ffmpeg)
+        .args(["-v", "error", "-ss", &format!("{:.3}", params.seconds)])
+        .args(["-i", &params.input, "-frames:v", "1", "-vf", &filter])
+        .args(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("无法启动 ffmpeg: {e}"))?;
+    if !output.status.success() || output.stdout.len() != original.buffer_len() {
+        return Err(format!(
+            "预览截图失败: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let mut frame = vec![0u8; scrambled.buffer_len()];
+    plan.scramble(
+        original.split(&output.stdout).map_err(|e| e.to_string())?,
+        scrambled.split_mut(&mut frame).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    if params.invert {
+        invert_yuv420_limited(scrambled, &mut frame).map_err(|e| e.to_string())?;
+    }
+    preview::pair((original, &output.stdout), (scrambled, &frame))
+}
+
 /// Runs one scramble or restore job to completion, reporting progress as frames go through.
 pub fn run_job(
     tools: &Tools,
@@ -1131,19 +1221,13 @@ pub fn run_job_with_preview(
     }
     let invert_off_for_hdr = params.invert && hdr;
     let invert = params.invert && !hdr;
-    // The plan runs on the padded work size; `params.width/height` is the source size.
-    let work = fit(params.width, params.height, params.tile);
-    let layout = Yuv420Layout::packed(work.width, work.height).map_err(|e| e.to_string())?;
-    let tile_count = (work.width / params.tile.max(1)) * (work.height / params.tile.max(1));
-    let permutation = seeded_permutation(tile_count, seed_from_text(&params.seed));
-    let plan = Yuv420Plan::new(
-        layout,
-        params.tile,
+    let (work, plan) = seeded_plan(
+        params.width,
+        params.height,
         params.tile,
         params.margin,
-        &permutation,
-    )
-    .map_err(|e| e.to_string())?;
+        &params.seed,
+    )?;
     let original = plan.original_layout();
     let scrambled = plan.scrambled_layout();
     let intro_frames = if params.intro {
@@ -1214,15 +1298,13 @@ pub fn run_job_with_preview(
                 params.margin,
                 if invert { "-inv" } else { "" }
             );
-            let pad = if work.pad_right == 0 && work.pad_bottom == 0 {
-                "null".to_string()
-            } else {
-                format!(
-                    "pad={}:{}:0:0,fillborders=right={}:bottom={}:mode=smear",
-                    work.width, work.height, work.pad_right, work.pad_bottom
-                )
-            };
-            (original, scrambled, name, pad, "null".to_string())
+            (
+                original,
+                scrambled,
+                name,
+                pad_filter(work),
+                "null".to_string(),
+            )
         }
         Mode::Restore => {
             let stem = stem.split(".vatrix-").next().unwrap_or(stem);
@@ -1241,14 +1323,7 @@ pub fn run_job_with_preview(
             )
         }
     };
-    // Normalize BEFORE applying the limited-range complement. This also handles
-    // platform transcodes that changed range; never interpret full-range bytes
-    // as TV-range YUV. Keep the disabled path exactly as before.
-    let decode_filter = if invert {
-        format!("{decode_filter},scale=in_range=auto:out_range=tv,format=yuv420p")
-    } else {
-        decode_filter
-    };
+    let decode_filter = with_inversion_range(decode_filter, invert);
     // An empty output directory means "next to the input".
     let output_dir = if params.output_dir.trim().is_empty() {
         Path::new(&params.input)
