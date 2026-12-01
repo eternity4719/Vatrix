@@ -214,12 +214,18 @@ const SliderBlock = styled.div`
  * A setting picked on a fixed grid of values: name and current value on top,
  * the track, its range underneath and what the setting does below that.
  */
+/** The stop closest to `value`, the larger one on a tie. */
+export function nearestStop(stops: number[], value: number): number {
+  return stops.reduce((best, stop) => (Math.abs(stop - value) <= Math.abs(best - value) ? stop : best), stops[0]);
+}
+
 export function Slider({
   label,
   value,
-  min,
-  max,
-  step,
+  min = 0,
+  max = 100,
+  step = 1,
+  stops,
   unit = "",
   description,
   disabled = false,
@@ -227,15 +233,20 @@ export function Slider({
 }: {
   label: string;
   value: number;
-  min: number;
-  max: number;
-  step: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  /** Exact values to choose from, in order, instead of min/max/step. */
+  stops?: number[];
   unit?: string;
   description?: ReactNode;
   disabled?: boolean;
   onChange: (value: number) => void;
 }) {
-  const fill = `${((Math.min(Math.max(value, min), max) - min) / (max - min)) * 100}%`;
+  // With stops the range runs over their indices; a value between stops sits on the nearest.
+  const position = stops ? stops.indexOf(nearestStop(stops, value)) : value;
+  const [low, high, increment] = stops ? [0, stops.length - 1, 1] : [min, max, step];
+  const fill = `${((Math.min(Math.max(position, low), high) - low) / Math.max(1, high - low)) * 100}%`;
   return (
     <SliderBlock data-disabled={disabled}>
       <div className="head">
@@ -248,17 +259,20 @@ export function Slider({
       <input
         type="range"
         aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={value}
+        min={low}
+        max={high}
+        step={increment}
+        value={position}
         disabled={disabled}
         style={{ "--fill": fill } as CSSProperties}
-        onChange={(e) => onChange(Number(e.currentTarget.value))}
+        onChange={(e) => {
+          const picked = Number(e.currentTarget.value);
+          onChange(stops ? stops[picked] : picked);
+        }}
       />
       <div className="scale" aria-hidden="true">
-        <span>{min}</span>
-        <span>{max}</span>
+        <span>{stops ? stops[0] : min}</span>
+        <span>{stops ? stops[stops.length - 1] : max}</span>
       </div>
       {description && <p className="description">{description}</p>}
     </SliderBlock>

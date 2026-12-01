@@ -12988,7 +12988,7 @@ installUserscript({
       mirrorLead: MIRROR_STREAM_LATENCY, trebleCut: MIRROR_TREBLE_CUT_HZ }),
     createRealtimeMirror: (options) => createRealtimeMirror({ ...options, createMirrorStream, size: MIRROR_STREAM_LATENCY }),
   },
-  defaults: {"width":720,"height":1280,"tile":32,"margin":0,"seed":"20040821","invert":true,"autoIntro":true,"audioMs":0,"audioMirror":true},
+  defaults: {"width":720,"height":1280,"tile":40,"margin":0,"seed":"20040821","invert":true,"autoIntro":true,"audioMs":0,"audioMirror":true},
   storage: { get: GM_getValue, set: GM_setValue },
   menu: { register: GM_registerMenuCommand, unregister: GM_unregisterMenuCommand },
 });

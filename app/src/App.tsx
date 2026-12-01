@@ -3,7 +3,8 @@ import { styled } from "@linaria/react";
 
 import { ActionBar, type JobState } from "./components/ActionBar";
 import { PixelField } from "./components/PixelField";
-import { MARGIN_RANGE, PlanPanel, type PlanSettings, TILE_RANGE, snapToRange } from "./components/PlanPanel";
+import { MARGIN_RANGE, PlanPanel, type PlanSettings, snapToRange, tileStops } from "./components/PlanPanel";
+import { nearestStop } from "./components/ui";
 import { SourcePanel } from "./components/SourcePanel";
 import { TitleBar } from "./components/TitleBar";
 import { type FramePair, type Mode, type VideoInfo, cancelJob, initialFile, probeVideo, runJob, setJobPaused } from "./ipc";
@@ -43,7 +44,8 @@ const SettingsColumn = styled.div`
 
 /** Seconds of the QR intro the desktop prepends (intro::INTRO_SECONDS). */
 const INTRO_SECONDS = 1;
-// v3: tile now defaults to 32; values saved under an older key would hide that.
+// v3: tile defaulted to 32 then; values saved under an older key would have hidden that.
+// Since then (default 40) a saved tile is fitted to each video, so the key stays.
 const SETTINGS_KEY = "vatrix.settings.v3";
 const DEFAULT_SETTINGS: PlanSettings & { outputDir: string } = defaultSettings;
 
@@ -53,7 +55,8 @@ function loadSettings(): typeof DEFAULT_SETTINGS {
     // audioMs describes the loaded file, never a preference.
     const settings = stored ? { ...DEFAULT_SETTINGS, ...JSON.parse(stored), audioMs: 0 } : DEFAULT_SETTINGS;
     // Values saved before the sliders may sit between their stops.
-    return { ...settings, tile: snapToRange(settings.tile, TILE_RANGE), margin: snapToRange(settings.margin, MARGIN_RANGE) };
+    // The tile is fitted to each video instead, see `plan`.
+    return { ...settings, margin: snapToRange(settings.margin, MARGIN_RANGE) };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -73,9 +76,13 @@ function App() {
    * file never leaves their seed or switches in the saved settings.
    */
   const [fileSettings, setFileSettings] = useState<Partial<PlanSettings> | null>(null);
-  const plan: PlanSettings = { ...settings, ...fileSettings };
   // A file with no tag or readable intro, which the user says is scrambled and describes by hand.
   const [manual, setManual] = useState(false);
+  const merged: PlanSettings = { ...settings, ...fileSettings };
+  // A video to scramble gets the saved tile moved to the nearest one dividing its size;
+  // the saved value stays, so a differently sized video gets its own nearest.
+  const plan: PlanSettings =
+    info?.hint || manual ? merged : { ...merged, tile: nearestStop(tileStops(merged.width, merged.height), merged.tile) };
   // Read when a file loads, to prefill the seed of a file that does not carry one.
   const ownSeed = useRef(settings.seed);
   ownSeed.current = settings.seed;

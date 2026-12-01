@@ -8,6 +8,33 @@ import { Badge, Button, Card, CardTitle, Field, Input, Label, Note, Slider, Swit
 export const TILE_RANGE = { min: 16, max: 256, step: 16 };
 export const MARGIN_RANGE = { min: 0, max: 32, step: 4 };
 
+/** Every tile the slider can offer without regard to the frame. */
+const ANY_TILE = Array.from({ length: (TILE_RANGE.max - TILE_RANGE.min) / TILE_RANGE.step + 1 }, (_, i) => TILE_RANGE.min + i * TILE_RANGE.step);
+
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+
+/**
+ * The tiles to offer for a frame size: even ones that divide both sides, so
+ * nothing is padded and the upload keeps the video's own size. A padded size
+ * (1920×1088 for tile 32 on 1080p) is not a platform tier and gets rescaled,
+ * which cost 8–9 VMAF in scripts/experiment/scramble_compare.sh. A size with
+ * fewer than two such tiles (1366×768) falls back to every tile, padded.
+ */
+export function tileStops(width: number, height: number): number[] {
+  const common = gcd(width, height);
+  const aligned = [];
+  for (let tile = TILE_RANGE.min; tile <= TILE_RANGE.max; tile += 2) {
+    if (common % tile === 0) aligned.push(tile);
+  }
+  return aligned.length >= 2 ? aligned : ANY_TILE;
+}
+
+/** {@link tileStops}, or for a file restored by hand every tile an upload may have used. */
+export function planTileStops(width: number, height: number, manual: boolean): number[] {
+  const aligned = tileStops(width, height);
+  return manual ? [...new Set([...aligned, ...ANY_TILE])].sort((a, b) => a - b) : aligned;
+}
+
 /** The nearest value a slider can show, for settings saved before the sliders existed. */
 export function snapToRange(value: number, { min, max, step }: { min: number; max: number; step: number }): number {
   return Math.min(max, Math.max(min, min + Math.round((value - min) / step) * step));
@@ -137,6 +164,8 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
   // undefined while detecting, null when no hardware encoder initialises.
   const [encoder, setEncoder] = useState<EncoderInfo | null | undefined>(undefined);
   const { width, height, tile, margin } = settings;
+  // Restoring by hand must reach whatever tile the uploader used, aligned or not.
+  const stops = planTileStops(width, height, Boolean(manual));
   const set = (patch: Partial<PlanSettings>) => onChange({ ...settings, ...patch });
 
   useEffect(() => {
@@ -198,7 +227,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
         label="tile · 方块边长"
         unit=" px"
         value={tile}
-        {...TILE_RANGE}
+        stops={stops}
         disabled={locked}
         onChange={(value) => set({ tile: value })}
         description={
