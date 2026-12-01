@@ -307,12 +307,15 @@ function App() {
   }
 
   /** An edit in the panel goes to whoever owns the value: the file or the saved settings. */
-  function changePlan(next: PlanSettings) {
-    const fileKeys = Object.keys(fileSettings ?? {}) as (keyof PlanSettings)[];
-    const own: Partial<PlanSettings> = { ...next };
-    for (const key of fileKeys) delete own[key];
+  // Only the changed values come in, so a tile fitted to this video never
+  // overwrites the saved one unless the user moves the slider.
+  function changePlan(patch: Partial<PlanSettings>) {
+    const fileKeys = new Set(Object.keys(fileSettings ?? {}));
+    const own: Partial<PlanSettings> = {};
+    const theFile: Partial<PlanSettings> = {};
+    for (const [key, value] of Object.entries(patch)) Object.assign(fileKeys.has(key) ? theFile : own, { [key]: value });
     setSettings((current) => ({ ...current, ...own }));
-    if (fileKeys.length > 0) setFileSettings(Object.fromEntries(fileKeys.map((key) => [key, next[key]])));
+    if (Object.keys(theFile).length > 0) setFileSettings((current) => ({ ...current, ...theFile }));
   }
 
   async function pause(paused: boolean) {

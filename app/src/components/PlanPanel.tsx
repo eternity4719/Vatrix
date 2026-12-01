@@ -142,7 +142,8 @@ export interface PlanSettings {
 
 interface Props {
   settings: PlanSettings;
-  onChange: (settings: PlanSettings) => void;
+  /** Only what the user changed: the rest of `settings` may be derived (a tile fitted to the video). */
+  onChange: (patch: Partial<PlanSettings>) => void;
   /** A video is loaded, so its size gives the grid real meaning. */
   hasFile: boolean;
   /** The loaded file is scrambled and carries its own geometry and switches, which must not change. */
@@ -166,7 +167,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
   const { width, height, tile, margin } = settings;
   // Restoring by hand must reach whatever tile the uploader used, aligned or not.
   const stops = planTileStops(width, height, Boolean(manual));
-  const set = (patch: Partial<PlanSettings>) => onChange({ ...settings, ...patch });
+  const set = (patch: Partial<PlanSettings>) => onChange(patch);
 
   useEffect(() => {
     let cancelled = false;
