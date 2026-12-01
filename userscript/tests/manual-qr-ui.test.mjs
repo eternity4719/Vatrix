@@ -172,6 +172,18 @@ test('the actual form applies decoded parameters and exposes the script version'
   assert.match(r.panel.getElementById('status').textContent, /片头里没有 seed/);
 });
 
+test('reading the intro from mid-video goes back to it and returns to where the viewer was', async (t) => {
+  const r = setup(t, { result: header });
+  assert.equal(r.video.currentTime, 20);
+  r.panel.getElementById('scan-start').dispatchEvent(new Event('click'));
+  assert.equal(r.video.currentTime, 0.5, 'halfway into the intro second');
+  r.video.dispatchEvent(new Event('seeked'));
+  await flush();
+  assert.match(r.panel.getElementById('intro-status').textContent, /已读取片头二维码/);
+  assert.equal(r.video.currentTime, 20, 'back where playback was');
+  r.video.dispatchEvent(new Event('seeked'));
+});
+
 test('enter in the seed field applies it, the Apply button being folded away', async (t) => {
   const r = setup(t, { result: header });
   const seed = r.panel.form.elements.namedItem('seed');

@@ -240,7 +240,7 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
           <div><strong>画面还原</strong><span id="status" role="status" aria-live="polite"></span></div>
           <button id="toggle" type="button" role="switch" aria-checked="false" aria-label="画面还原"></button>
         </section>
-        <div class="intro"><span id="intro-status" role="status" aria-live="polite"></span><button id="scan-intro" class="link" type="button">识别当前画面</button></div>
+        <div class="intro"><span id="intro-status" role="status" aria-live="polite"></span><button id="scan-intro" class="link" type="button">识别当前画面</button><button id="scan-start" class="link" type="button">回片头识别</button></div>
         <p id="audio-status" role="status" aria-live="polite" hidden></p>
         <label>seed<input name="seed" type="text" maxlength="4096" autocomplete="off" spellcheck="false"><small>片头二维码不含 seed 时，在这里填写，按回车生效</small></label>
         <label class="option"><span>自动识别片头二维码<small>带 Vatrix 片头的视频会自动开启还原</small></span><input class="switch" name="autoIntro" type="checkbox" role="switch"></label>
@@ -349,7 +349,7 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
       scanButton.textContent = state === 'scanning' ? '识别中…' : '识别当前画面';
       label.textContent = {
         off: '片头识别已关闭，可手动识别当前画面。',
-        waiting: '等待片头二维码；从中途进入可拖回开头。',
+        waiting: '等待片头二维码；从中途进入的点「回片头识别」。',
         scanning: '正在识别片头二维码…',
         found: '已读取片头二维码，参数已应用。',
         missing: '没有识别到片头二维码。可暂停在二维码处再识别。',
@@ -622,6 +622,35 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
         if (!applied && ui.dataset.intro === 'scanning') introReport('error', new Error('识别提前结束，请重试'));
       } catch (error) {
         introReport('error', error);
+      }
+    });
+    /** Moves the playhead and resolves once the frame there is ready, or after a few seconds. */
+    function seekTo(seconds) {
+      return new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          video.removeEventListener('seeked', done);
+          resolve();
+        };
+        const timer = setTimeout(done, 5000);
+        video.addEventListener('seeked', done);
+        video.currentTime = seconds;
+      });
+    }
+    // Resumed playback and links with a start time skip the intro, which is
+    // only read in its own first second: go there, read it, come back.
+    on(shadow.getElementById('scan-start'), 'click', async () => {
+      introReport('scanning');
+      if (!initializeIntroReader()) return;
+      const resume = video.currentTime;
+      try {
+        await seekTo(0.5); // Halfway into the intro second.
+        const applied = await introReader.request({ manual: true });
+        if (!applied && ui.dataset.intro === 'scanning') introReport('error', new Error('识别提前结束，请重试'));
+      } catch (error) {
+        introReport('error', error);
+      } finally {
+        if (resume > 1.5) await seekTo(resume);
       }
     });
     on(toggle, 'click', () => {
