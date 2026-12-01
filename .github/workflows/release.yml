@@ -1,6 +1,7 @@
 # Builds every release asset on GitHub's runners and publishes them on the
-# tag's release page: the userscript, a portable Windows zip (no installer)
-# and macOS disk images for Apple Silicon and Intel.
+# tag's release page: the userscript, a portable Windows zip (no installer,
+# with the command line beside the app), the Linux command line, and macOS
+# disk images for Apple Silicon and Intel.
 #
 # Bumping the version is enough: a push to main whose version has no tag yet
 # builds and publishes it, and the tag is made on the release. A push whose
@@ -83,7 +84,9 @@ jobs:
           check userscript/package.json "$(node -p "require('./userscript/package.json').version")"
           check app/package.json "$(node -p "require('./app/package.json').version")"
           check tauri.conf.json "$(node -p "require('./app/src-tauri/tauri.conf.json').version")"
-          check app/src-tauri/Cargo.toml "$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -1)"
+          for crate in app/src-tauri pipeline cli; do
+            check "$crate/Cargo.toml" "$(sed -n 's/^version = "\(.*\)"/\1/p' "$crate/Cargo.toml" | head -1)"
+          done
       - name: Test, and check the committed bundle matches its sources
         working-directory: userscript
         run: |
@@ -120,6 +123,8 @@ jobs:
         run: |
           npm ci
           npx tauri build --no-bundle
+      - name: Build the command line
+        run: cargo build --release --locked -p vatrix-cli
       - name: Portable zip
         shell: pwsh
         run: |
@@ -128,6 +133,8 @@ jobs:
           $dir = "release/$name"
           New-Item -ItemType Directory -Force "$dir/licenses" | Out-Null
           Copy-Item target/release/vatrix-app.exe "$dir/Vatrix.exe"
+          # Not vatrix.exe: next to Vatrix.exe on a case-insensitive file system that is the same name.
+          Copy-Item target/release/vatrix.exe "$dir/vatrix-cli.exe"
           # Found next to the executable at run time (Tools::locate).
           Copy-Item tools/ffmpeg/ffmpeg.exe, tools/ffmpeg/ffprobe.exe $dir
           Copy-Item tools/ffmpeg/LICENSE "$dir/licenses/FFmpeg-LICENSE.txt"
@@ -140,6 +147,56 @@ jobs:
         with:
           name: windows
           path: release/*.zip
+          if-no-files-found: error
+
+  # The command line for Linux: static (musl), so any x86-64 distribution runs it
+  # whatever its glibc. ffmpeg comes from the system; a run against the
+  # distribution's own ffmpeg checks the whole round trip before publishing.
+  cli-linux:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools ffmpeg
+          cargo build --release --locked -p vatrix-cli --target "$TARGET"
+      - name: Round trip with the system ffmpeg
+        run: |
+          set -euo pipefail
+          vatrix="target/$TARGET/release/vatrix"
+          ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30:duration=2 -f lavfi -i sine=duration=2 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac smoke.mp4
+          scrambled=$("$vatrix" scramble smoke.mp4 --cpu)
+          "$vatrix" probe "$scrambled" | tee probe.txt
+          grep -q "加密视频" probe.txt
+          restored=$("$vatrix" restore "$scrambled" --cpu)
+          ffmpeg -hide_banner -i "$restored" -i smoke.mp4 -lavfi "[0:v][1:v]psnr" -f null - 2>&1 | grep -o "average:[0-9.inf]*" | tee psnr.txt
+          awk -F: '{ if ($2 + 0 < 30) { print "::error title=restore::PSNR " $2 " dB"; exit 1 } }' psnr.txt
+      - name: Package
+        run: |
+          set -euo pipefail
+          name="vatrix-cli-${TAG#v}-linux-x64"
+          mkdir -p "release/$name"
+          install -m 755 "target/$TARGET/release/vatrix" "release/$name/vatrix"
+          cp packaging/linux/README.txt "release/$name/README.txt"
+          tar -C release -czf "release/$name.tar.gz" "$name"
+          ls -l release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-linux
+          path: release/*.tar.gz
           if-no-files-found: error
 
   macos:
@@ -337,7 +394,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [version, userscript, windows, macos]
+    needs: [version, userscript, windows, cli-linux, macos]
     runs-on: ubuntu-latest
     env:
       TAG: ${{ needs.version.outputs.tag }}

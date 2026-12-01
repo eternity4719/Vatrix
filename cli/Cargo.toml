@@ -1,0 +1,19 @@
+[package]
+name = "vatrix-cli"
+version = "1.1.0"
+description = "Vatrix on the command line: scramble and restore videos without the desktop app"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[bin]]
+name = "vatrix"
+path = "src/main.rs"
+
+[dependencies]
+vatrix-pipeline = { path = "../pipeline" }
+clap = { version = "4", features = ["derive"] }
+ctrlc = "3"
+serde_json = "1"

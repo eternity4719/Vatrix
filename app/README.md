@@ -47,7 +47,7 @@ asset 协议的响应带 `Access-Control-Allow-Origin`，`<video crossOrigin>` �
 WebView 不认的编码（例如 WebView2 上没有扩展时的 HEVC）同样提示先导出。
 预览下方的时间轴可以拖到任意一秒看那一帧（ffmpeg 截帧，拖动时只取最新位置，不排队）。
 加密或解密进行中，预览变成上下对照：上面是当前读入的帧，下面是刚写出的帧，后端每约 100 ms 推一对
-480 px 的 RGBA 小图（二进制 Channel，见 `src-tauri/src/preview.rs`）；竖屏视频改为左右排列，两张图更大。
+480 px 的 RGBA 小图（二进制 Channel，见 `pipeline/src/preview.rs`）；竖屏视频改为左右排列，两张图更大。
 完成后同一时间轴同时拖动输入和输出（输出自动按片头的 1 秒对齐）。
 
 界面：窗口不用系统边框，标题栏由应用自己绘制（拖动、双击最大化、最小化 / 最大化 / 关闭，需要
@@ -69,7 +69,7 @@ WebView 不认的编码（例如 WebView2 上没有扩展时的 HEVC）同样提
 - **片头二维码**（默认开）：加密时在最前面加 1 秒片头：深蓝底，顶部是 logo 和“Vatrix”，下方白色圆角卡片里是二维码
   （H 级纠错，卡片连同静区占短边 60%），三者从第一帧起同时出现。所有尺寸按画面短边计算、整组上下居中，
   横屏、竖屏、方形、超宽屏都是同一构图；画面太小（logo 不足 24 像素）时只画二维码卡片。
-  logo 和字标是 `app/src-tauri/assets/` 下的 QOI 图片（`node scripts/generate-intro-assets.mjs` 从图标母版和 Segoe UI Bold 生成），
+  logo 和字标是 `pipeline/assets/` 下的 QOI 图片（`node scripts/generate-intro-assets.mjs` 从图标母版和 Segoe UI Bold 生成），
   由 `intro.rs` 自带的解码器读入、缩放后按透明度直接画进 YUV；`cargo run -p vatrix-app --example intro_preview -- 2560x1376 720x1280`
   可导出各尺寸的预览图。二维码内容是核心库的 `IntroHeader`
   纯数字串——原始宽高、tile、margin、反色、音频加扰方式，勾选"把 seed 也写进二维码"后还包含数值化的 seed。
@@ -115,11 +115,15 @@ ffmpeg 的查找顺序：`VATRIX_FFMPEG_DIR` → 可执行文件旁边 → 开�
 - `src/components/ActionBar.tsx` — 输出位置、进度与结果、加密 / 解密按钮
 - `src/components/ui.tsx` — 共用的 Linaria 基础组件：卡片、输入框、步进器、开关、按钮、徽章、进度条
 - `src/ipc.ts` — Tauri 命令的类型化封装
-- `src-tauri/src/lib.rs` — 命令：`plan_preview`、`initial_file`、`probe_video`、`snapshot`、`run_job`（进度走 `Channel`）
-- `src-tauri/src/ffmpeg.rs` — ffmpeg 子进程：探测、截帧、解码 → 核心库 → 编码的管道
-- `src-tauri/src/intro.rs` — 片头二维码的渲染（`qrcode`）与读取（`rqrr`）
-- `src-tauri/tests/pipeline.rs` — 用真实 ffmpeg 跑一遍加密 → 解密；找不到 ffmpeg 或样例视频时跳过
-- `src-tauri/tests/invert_pipeline.rs` — 自动合成有限/全范围源片，验证反色、元数据、往返还原及关闭反色的差异
+- `src-tauri/src/lib.rs` — 命令：`plan_preview`、`initial_file`、`probe_video`、`snapshot`、`scramble_preview`、`run_job`（进度走 `Channel`）、暂停、取消
+
+处理视频的部分在仓库根下的 `pipeline/` crate，桌面端和命令行（`cli/`）共用，不依赖 Tauri：
+
+- `pipeline/src/ffmpeg.rs` — ffmpeg 子进程：探测、截帧、解码 → 核心库 → 编码的管道
+- `pipeline/src/intro.rs` — 片头二维码的渲染（`qrcode`）与读取（`rqrr`）
+- `pipeline/src/settings.rs` — 默认值（读本目录的 `src/default-settings.json`）、tile 档位、观看参数文本，给命令行用
+- `pipeline/tests/pipeline.rs` — 用真实 ffmpeg 跑一遍加密 → 解密；找不到 ffmpeg 或样例视频时跳过
+- `pipeline/tests/invert_pipeline.rs` — 自动合成有限/全范围源片，验证反色、元数据、往返还原及关闭反色的差异
 
 ## Linaria 注意事项
 

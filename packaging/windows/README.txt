@@ -22,6 +22,13 @@ Vatrix（混映）· Windows 免安装版
 
 设置保存在本机的 WebView 数据里，删除程序文件夹不会影响别的软件。
 
+命令行
+- vatrix-cli.exe 是同一套功能的命令行版，适合批量处理和写脚本，用的是同一个文件夹里的 ffmpeg：
+    vatrix-cli scramble 视频.mp4          加密，输出放在视频旁边，结束时打印观看参数
+    vatrix-cli restore 视频.vatrix-t40m0-inv.mp4    解密，参数从片头二维码读
+    vatrix-cli probe 视频.mp4             查看视频信息和读到的参数
+  vatrix-cli --help 和各子命令的 --help 列出全部选项；Ctrl+C 取消，不会留下半截文件。
+
 关于 ffmpeg
 - 随附的 ffmpeg.exe / ffprobe.exe 是 gyan.dev 的 essentials 构建（GPL v3），
   许可证、构建说明和源代码地址见 licenses 文件夹。Vatrix 以独立进程调用它们。
