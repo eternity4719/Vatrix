@@ -1,153 +1,209 @@
-# Vatrix  —— 混映 基于分块置换 & 频谱倒置的视频编解码工具
-
-<!-- PROJECT SHIELDS -->
-
-<br>
-
 <div align="center">
 
-  <a href="https://github.com/WJZ-P/Vatrix/graphs/contributors">
-    <img src="https://img.shields.io/github/contributors/WJZ-P/Vatrix.svg?style=flat-square" alt="Contributors" style="height: 30px">
-  </a>
-  &nbsp;
-  <a href="https://github.com/WJZ-P/Vatrix/network/members">
-    <img src="https://img.shields.io/github/forks/WJZ-P/Vatrix.svg?style=flat-square" alt="Forks" style="height: 30px">
-  </a>
-  &nbsp;
-  <a href="https://github.com/WJZ-P/Vatrix/stargazers">
-    <img src="https://img.shields.io/github/stars/WJZ-P/Vatrix.svg?style=flat-square" alt="Stargazers" style="height: 30px">
-  </a>
-  &nbsp;
-  <a href="https://github.com/WJZ-P/Vatrix/issues">
-    <img src="https://img.shields.io/github/issues/WJZ-P/Vatrix.svg?style=flat-square" alt="Issues" style="height: 30px">
-  </a>
-  &nbsp;
-  <a href="https://github.com/WJZ-P/Vatrix/releases">
-    <img src="https://img.shields.io/github/v/release/WJZ-P/Vatrix?style=flat-square" alt="Release" style="height: 30px">
-  </a>
+<img src="assets/branding/vatrix-icon.png" alt="Vatrix" width="128" height="128">
+
+# Vatrix · 混映
+
+**把视频打乱成方块再上传，只有装了插件的人能看到原样。**
+
+画面切块打乱、声音频谱翻转，传到哔哩哔哩或 YouTube 后，平台和路人看到的只是一片方块、听到的是听不懂的声音；<br>
+观众装上 Vatrix 油猴脚本，打开播放页就会在浏览器里实时还原，画面和声音都回来。
+
+[![Release](https://img.shields.io/github/v/release/eternity4719/Vatrix?style=for-the-badge&color=3b82f6&label=最新版本)](https://github.com/eternity4719/Vatrix/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/eternity4719/Vatrix/total?style=for-the-badge&color=6366f1&label=下载)](https://github.com/eternity4719/Vatrix/releases)
+[![Stars](https://img.shields.io/github/stars/eternity4719/Vatrix?style=for-the-badge&color=22d3ee&label=Star)](https://github.com/eternity4719/Vatrix/stargazers)
+<br>
+![Windows](https://img.shields.io/badge/Windows-0078D4?style=flat-square&logo=windows&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white)
+![Linux 命令行](https://img.shields.io/badge/Linux_命令行-FCC624?style=flat-square&logo=linux&logoColor=black)
+![哔哩哔哩](https://img.shields.io/badge/哔哩哔哩-00A1D6?style=flat-square&logo=bilibili&logoColor=white)
+![YouTube](https://img.shields.io/badge/YouTube-FF0000?style=flat-square&logo=youtube&logoColor=white)
+
+[**下载**](https://github.com/eternity4719/Vatrix/releases/latest) · [**怎么用**](#-三步用起来) · [**命令行**](#-命令行linux--脚本) · [**常见问题**](#-常见问题) · [**反馈**](https://github.com/eternity4719/Vatrix/issues)
 
 </div>
 
-<br><br>
+<br>
 
-<!-- PROJECT LOGO -->
+<table>
+  <tr>
+    <th width="50%">平台上、没装脚本的人看到的</th>
+    <th width="50%">装了 Vatrix 脚本的人看到的</th>
+  </tr>
+  <tr>
+    <td><img src="markdown/before.png" alt="打乱后上传到 B 站的画面"></td>
+    <td><img src="markdown/after.png" alt="同一个视频在浏览器里还原后的画面"></td>
+  </tr>
+</table>
 
-<p align="center">
-  <a href="https://github.com/WJZ-P/Vatrix/">
-    <img src="assets/branding/vatrix-icon.png" alt="Logo" width="150" height="150" style="margin: 0; border-radius: 24px;">
-  </a>
-  <h1 align="center">Vatrix</h1>
-  <p align="center">
-    基于分块置换与频谱倒置的视频扰乱工具，附油猴脚本，可在哔哩哔哩和 YouTube 上还原。
-    <br><br>
-    <a href="https://github.com/WJZ-P/Vatrix/releases">下载</a>
-    ·
-    <a href="https://github.com/WJZ-P/Vatrix/issues">报告Bug</a>
-    ·
-    <a href="https://github.com/WJZ-P/Vatrix/issues">提出新特性</a>
-  </p>
-</p>
+<p align="center"><sub>同一个 B 站视频、同一个播放页：左边是原始上传的画面，右边是脚本实时还原的画面。</sub></p>
 
-<p align="center">
-  <a href="https://www.bilibili.com/video/BV1vx4y1t7rH">
-    <img src="markdown/絮雪.jpg" alt="絮雪">
-  </a>
-</p>
-<h2 align="center">
-" 绾发着钗环，羞红了憔颜；
-不请絮雪，已簪上鬓边。"
-</h2>
+## ✨ 它是怎么工作的
 
-## 目录
+```mermaid
+flowchart LR
+    A["🎬 原视频"] -->|"Vatrix 打乱<br/>画面切块重排 · 声音频谱翻转"| B["🧩 方块视频"]
+    B -->|"正常上传"| C[("哔哩哔哩 / YouTube")]
+    C -->|"没装脚本"| D["只看到方块<br/>听不懂声音"]
+    C -->|"装了 Vatrix 油猴脚本"| E["✅ 浏览器里实时还原<br/>画面 + 声音"]
+```
 
-- [Vatrix](#vatrix)
-    - [目录](#目录)
-    - [项目简介](#项目简介)
-    - [功能特性](#功能特性)
-    - [注意事项](#注意事项)
-    - [使用教程](#使用教程)
-    - [获取更新](#获取更新)
-    - [技术栈](#技术栈)
-    - [核心库](#核心库)
+- **画面**：切成方块，按 seed（一串数字或文字）决定的顺序重新排列，可选反色。平台照常转码，方块各自完整，还原时按同样的顺序搬回去。
+- **声音**：164 Hz–10 kHz 的频谱上下翻转，听上去完全不像原声；再翻转一次就是原样，所以能在播放时实时还原。
+- **片头二维码**：打乱后的视频开头有 1 秒二维码，写着还原需要的全部参数。脚本读到它就自动开始还原，观众什么都不用填。
+- **还原在观众的浏览器里完成**：WebGL2 逐帧还原画面，AudioWorklet 实时还原声音，不经过任何服务器。
 
-## 项目简介
+## 🚀 三步用起来
 
-Vatrix（混映），是一款利用分块置换(画面)和频谱倒置(音频)的视频编码解码软件，含独立运行程序和浏览器油猴插件，可以做到丝滑地解码由该软件编码的视频内容，实现在各大视频平台上上传任何你想要的内容。
+**① 下载**：在 [Releases](https://github.com/eternity4719/Vatrix/releases/latest) 下载对应的文件。
 
-<p align="center">
-  <img src="markdown/app.png" alt="软件示例页面" width="88%">
-</p>
-<h3 align="center">⬆软件示例页面</h3>
+| 你是 | 下载 | 说明 |
+|---|---|---|
+| 上传者 · Windows | `Vatrix-<版本>-windows-x64.zip` | 免安装，解压后双击 `Vatrix.exe`；里面还有命令行版 `vatrix-cli.exe` |
+| 上传者 · macOS | `Vatrix-<版本>-macos-arm64.dmg` / `-macos-x64.dmg` | Apple 芯片 / Intel |
+| 上传者 · Linux | `vatrix-cli-<版本>-linux-x64.tar.gz` | 命令行版，见[下文](#-命令行linux--脚本) |
+| 观众 | `vatrix.user.js` | 先装 [Tampermonkey](https://www.tampermonkey.net/)，再点开它安装，之后自动更新 |
+
+**② 打乱并上传**：把视频拖进 Vatrix，参数一般不用动，点「**加密打乱**」。输出文件就在原视频旁边，正常上传到 B 站或 YouTube 即可。
+
+**③ 观众观看**：装好脚本后打开这个视频的播放页，读到片头二维码就自动还原。入口在 B 站点赞栏「分享」右侧，YouTube 在点赞左侧。
 
 <p align="center">
-  <img src="markdown/before.png" alt="Before：打乱后的画面" width="88%">
+  <img src="markdown/app.png" alt="Vatrix 桌面程序：左边是原画和打乱预览，右边是参数" width="92%">
+  <br><sub>桌面程序：调参数时就能看到打乱效果。</sub>
 </p>
-<h3 align="center">⬆编码后的画面</h3>
+
+## 🧰 功能一览
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+
+**桌面程序**
+- 加密前实时预览打乱效果
+- 拖进加密过的视频自动读出参数，一键还原，或在程序里直接还原播放
+- 完成后一键「看还原效果」「复制观看参数」
+- 支持竖拍视频、HDR（自动关闭反色）、显卡编码（超 4K 宽自动改用 CPU）
+- 可暂停、可取消，失败或取消不会留下半截文件
+
+</td>
+    <td width="50%" valign="top">
+
+**油猴脚本**
+- 哔哩哔哩：视频页、稍后再看、收藏夹「播放全部」、合集列表
+- YouTube：观看页（Shorts 点菜单跳到普通播放页）
+- 自动读片头；从中途开始播放时可「回片头识别」
+- 记住每个视频的参数，下次打开直接还原
+- 读不到片头时可以从简介导入，或手动填参数
+
+</td>
+  </tr>
+</table>
 
 <p align="center">
-  <img src="markdown/after.png" alt="After：还原后的画面" width="88%">
+  <img src="markdown/panel.png" alt="油猴脚本面板" width="360">
+  <br><sub>油猴脚本面板</sub>
 </p>
-<h3 align="center">⬆解码后的画面</h3>
 
-<p align="center">
-  <img src="markdown/panel.png" alt="油猴插件面板" width="384">
-</p>
-<h3 align="center">⬆插件面板</h3>
+## 💻 命令行（Linux / 脚本）
 
-## 功能特性
+桌面程序的同一套功能和默认参数，适合服务器、批量处理和写脚本。Linux 版是静态链接的单个文件，需要系统里有 `ffmpeg`（如 `sudo apt install ffmpeg`）。
 
-- 🧩 **分块置换** — 编码时，支持输入随机种子来确定置换顺序，解码时种子要匹配才能解码成功，编码信息会以二维码的形式放在编码后视频的第一秒，供解码方读取。
-- 🔊 **频谱倒置** — 164 Hz–10 kHz 沿频率轴镜像，能够很好地对原音频进行去语义化，无法听出原始内容；再做一次就是还原
-- 📷 **片头二维码** — 打乱后的视频最前面加 1 秒二维码，脚本读到后自动填好参数
-- 🎬 **油猴实时还原** — 在哔哩哔哩和 YouTube 播放页用 WebGL2 叠回画面，声音也实时反转回来
-- 🌗 **反色** — 默认开启，让编码后的画面更难用肉眼识别；不需要时可以在设置里关掉
+```bash
+vatrix scramble 视频.mp4                 # 打乱，结束时打印输出路径和观看参数
+vatrix scramble 视频.mp4 -o out --random-seed --cpu
+vatrix restore  视频.vatrix-t40m0-inv.mp4  # 还原，参数从片头二维码读
+vatrix restore  下载的.mp4 --width 1920 --height 1080 --tile 40 --invert --audio --seed 你的seed
+vatrix probe    视频.mp4 --json           # 查看视频信息和读到的参数
+```
 
-## ⚠️ 注意事项
+输出文件路径打印到标准输出，进度和提示在标准错误；`Ctrl+C` 取消时不留半截文件，退出码 130。各子命令的 `--help` 列出全部选项。
 
-- **这是可逆扰乱，不是加密。** 持有种子和参数的任何人都能还原
-- 桌面端支持 **Windows 与 macOS**；油猴脚本适配 **哔哩哔哩** 和 **YouTube**
-- 反色只支持 SDR：加密带 PQ/HLG 标记的 HDR 视频时会自动不做反色，完成后会提示
-- 带片头二维码的视频会自动还原；二维码里没写 seed 时，在面板里补上
+## 🎛️ 参数怎么选
 
-## 使用教程
+参数一般保持默认就好。下面是实测结论，测法见 [`scripts/experiment/scramble_compare.sh`](scripts/experiment/scramble_compare.sh)：
 
-### 1. 下载
+| 参数 | 默认 | 建议 |
+|---|---|---|
+| **tile**（方块边长） | 40 | 只能选能整除视频宽高的值（1080p：20 / 24 / 30 / 40 / 60 / 120），这样平台不会再缩放一次。越大还原后越清楚，打乱后的画面也越容易看出内容 |
+| **margin**（方块护边） | 0 | 传 B 站保持 0：平台会把超出 1080p 的画面缩回去，加护边反而更糊。只有 YouTube 1440p 以上才值得加 |
+| **seed** | 内置默认值 | 任意数字或文字。勾「把 seed 写进二维码」，观众就不用另外输入 |
+| **反色** | 开 | 打乱后的画面更难看出原内容，画质不受影响 |
+| **音频频谱翻转** | 开 | 关掉的话声音就是原声 |
 
-从 [Releases](https://github.com/WJZ-P/Vatrix/releases/latest) 下载最新版本：
+## ❓ 常见问题
 
-- `vatrix.user.js`：油猴脚本，装好 Tampermonkey 后点开即可安装，之后自动更新
-- `Vatrix-<版本>-windows-x64.zip`：Windows 免安装版，解压后双击 `Vatrix.exe`
-- `Vatrix-<版本>-macos-arm64.dmg` / `-macos-x64.dmg`：macOS（Apple Silicon / Intel）
+<details>
+<summary><b>这是加密吗？</b></summary>
 
-### 2. 打乱并上传
+不是。这是可逆的打乱：拿到参数的人都能还原。它的作用是让画面和声音在平台上看不出、听不出原来的内容。
+</details>
 
-1. 打开桌面端，把视频拖进去
-2. 确认 tile、margin、seed；反色、片头二维码和音频频谱翻转默认都开着，按需关掉
-3. 导出 mp4，上传到哔哩哔哩或 YouTube
+<details>
+<summary><b>没装脚本的人看到什么？</b></summary>
 
-片头二维码默认打开。没装脚本的人只能看到方块；装了脚本的人打开播放页就会自动还原。
+一片打乱的方块，声音是翻转过的，听不懂。开头 1 秒是 Vatrix 的二维码。
+</details>
 
-### 3. 安装油猴脚本
+<details>
+<summary><b>手机能看吗？</b></summary>
 
-1. 先安装 [Tampermonkey](https://www.tampermonkey.net/)
-2. 打开 Release 里的 `vatrix.user.js`，按提示安装
-3. 打开用 Vatrix 处理过的 B 站或 YouTube 视频。入口在 B 站点赞栏分享按钮右侧，YouTube 在点赞左侧
+暂时不行。还原依赖电脑浏览器里的油猴脚本，手机版 B 站和 YouTube 还不支持。
+</details>
 
-手动参数、站点差异和限制见 [userscript/README.md](userscript/README.md)。桌面端的界面和参数见 [app/README.md](app/README.md)。
+<details>
+<summary><b>画质会变差多少？</b></summary>
 
-## 技术栈
+视频要经过 Vatrix 编码和平台转码两次压缩，方块边缘会有轻微接缝。用默认参数传 B 站 1080p，插画类视频还原后的画质和直接上传相差不大（VMAF 约 91 对 92）；细节特别多的游戏画面损失大一些。tile 越大越接近原画质。
+</details>
 
-- **桌面端**: Tauri 2 + React + TypeScript + Linaria
-- **核心库**: Rust（`vatrix-core`，分块置换、片头协议、频谱倒置）
-- **浏览器脚本**: 油猴 + WebGL2，与核心库逐位一致
-- **编解码**: ffmpeg（子进程）
+<details>
+<summary><b>视频被平台转成了 Shorts 怎么办？</b></summary>
 
-## 如果您喜欢本项目，请给我点个⭐吧(๑>◡<๑)！
+竖屏或方形、3 分钟以内的视频传 YouTube 会自动变成 Shorts，那个播放器上还原不了。在 Shorts 页面点油猴菜单「Vatrix：还原参数」，会跳到同一个视频的普通播放页，在那里还原。
+</details>
 
-## ⭐ Star 历史
+<details>
+<summary><b>从中间开始播放没有自动还原？</b></summary>
 
-[![Stargazers over time](https://starchart.cc/WJZ-P/Vatrix.svg?variant=adaptive)](https://starchart.cc/WJZ-P/Vatrix)
+脚本只在开头 1.5 秒内自动读二维码。续播或带时间点的链接会跳过片头，打开 Vatrix 面板点「回片头识别」：会跳回片头读完参数，再回到原来的进度。
+</details>
 
-## 友情链接
+<details>
+<summary><b>片头里没有 seed 怎么办？</b></summary>
 
-- [LINUX DO](https://linux.do/)
+上传者没把 seed 写进二维码时，脚本第一次打开会弹出面板，在 seed 框里填上传者给的 seed，按回车即可。之后同一个视频会记住。
+</details>
+
+## 🛠️ 技术栈与项目结构
+
+| 部分 | 技术 | 位置 |
+|---|---|---|
+| 核心库 | Rust：分块置换、片头协议、频谱翻转，无依赖 | [`src/`](src) |
+| 视频流水线 | Rust：ffmpeg 子进程、片头二维码，桌面端和命令行共用 | [`pipeline/`](pipeline) |
+| 桌面程序 | Tauri 2 + React + TypeScript + Linaria | [`app/`](app) · [说明](app/README.md) |
+| 命令行 | Rust + clap | [`cli/`](cli) |
+| 油猴脚本 | 原生 JS + WebGL2 + AudioWorklet，与核心库逐位一致 | [`userscript/`](userscript) · [说明](userscript/README.md) |
+| 网页还原器 | 浏览器里还原本地文件，开发调试用 | [`viewer/`](viewer) |
+
+**从源码构建**：需要 Rust 1.85+ 和 Node 22，以及 ffmpeg（Windows 上运行 `scripts/fetch-ffmpeg.ps1` 下载到 `tools/ffmpeg`，其他平台用系统的）。
+
+```bash
+cargo build --release -p vatrix-cli          # 命令行
+cd app && npm ci && npx tauri build          # 桌面程序
+cd userscript && npm test && node build.mjs  # 油猴脚本
+```
+
+**发版**：把 `app/src-tauri/tauri.conf.json`、`app/package.json`、`userscript/package.json` 和 `app/src-tauri`、`pipeline`、`cli` 三个 `Cargo.toml` 里的版本号一起改掉，重新构建油猴脚本，推到 `main`。GitHub Actions 发现这个版本还没发布过，就会构建全部安装包并发布。
+
+---
+
+<div align="center">
+
+如果觉得有用，欢迎点个 ⭐
+
+[![Stargazers over time](https://starchart.cc/eternity4719/Vatrix.svg?variant=adaptive)](https://starchart.cc/eternity4719/Vatrix)
+
+友情链接：[LINUX DO](https://linux.do/)
+
+</div>
