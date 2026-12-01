@@ -30,6 +30,12 @@ const SeedRow = styled.div`
   }
 `;
 
+const SizeRow = styled.div`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+`;
+
 const ResetRow = styled.div`
   display: flex;
   justify-content: flex-end;
@@ -118,11 +124,14 @@ interface Props {
   seedFromFile: boolean | null;
   /** Seconds of the loaded video, null without one. */
   duration: number | null;
+  /** Restoring a file without parameters by hand; null when that does not apply (no file, or one that carries them). */
+  manual: boolean | null;
+  onManual: (on: boolean) => void;
   onReset: () => void;
 }
 
 /** Every setting that decides how a video is scrambled, in one list. */
-export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, duration, onReset }: Props) {
+export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, duration, manual, onManual, onReset }: Props) {
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // undefined while detecting, null when no hardware encoder initialises.
@@ -165,6 +174,26 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
   return (
     <Card>
       <CardTitle>编码参数</CardTitle>
+      {manual !== null && (
+        <Switch
+          title="手动解密"
+          description="没有片头二维码、也读不到参数的加密视频：打开后照发布者给的参数填，再点「解密还原」"
+          checked={manual}
+          onChange={onManual}
+        />
+      )}
+      {manual && (
+        <SizeRow>
+          <Field>
+            <Label>原始宽</Label>
+            <Input type="number" min={1} value={settings.width} onChange={(e) => set({ width: Number(e.currentTarget.value) || 0 })} />
+          </Field>
+          <Field>
+            <Label>原始高</Label>
+            <Input type="number" min={1} value={settings.height} onChange={(e) => set({ height: Number(e.currentTarget.value) || 0 })} />
+          </Field>
+        </SizeRow>
+      )}
       <Slider
         label="tile · 方块边长"
         unit=" px"
@@ -203,7 +232,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
         !hasFile && <Note data-tone="muted">载入视频后，这里会显示它被切成多少格。</Note>
       )}
       {/* YouTube makes a Short of any upload that is not landscape and at most three minutes long. */}
-      {!locked && preview && duration !== null && duration <= 180 && preview.upload_height >= preview.upload_width && (
+      {!locked && !manual && preview && duration !== null && duration <= 180 && preview.upload_height >= preview.upload_width && (
         <Note data-tone="muted">
           竖屏或方形、3 分钟以内的视频传 YouTube 会变成 Shorts，那里还原不了；观众要在油猴菜单点「Vatrix：还原参数」跳到普通播放页。传 B 站不受影响。
         </Note>
@@ -235,7 +264,11 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
         {/* On a scrambled file this says whether it starts with an intro to skip, not whether to write one. */}
         <Switch
           title="片头二维码"
-          description="在片头第一秒显示含编码参数的二维码，供解码方读取"
+          description={
+            manual
+              ? "视频开头有 1 秒 Vatrix 片头（解密时跳过）"
+              : "在片头第一秒显示含编码参数的二维码，供解码方读取"
+          }
           checked={settings.intro}
           disabled={locked}
           onChange={(intro) => set({ intro })}

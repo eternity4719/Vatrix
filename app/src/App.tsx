@@ -74,6 +74,8 @@ function App() {
    */
   const [fileSettings, setFileSettings] = useState<Partial<PlanSettings> | null>(null);
   const plan: PlanSettings = { ...settings, ...fileSettings };
+  // A file with no tag or readable intro, which the user says is scrambled and describes by hand.
+  const [manual, setManual] = useState(false);
   // Read when a file loads, to prefill the seed of a file that does not carry one.
   const ownSeed = useRef(settings.seed);
   ownSeed.current = settings.seed;
@@ -144,6 +146,7 @@ function App() {
     setFile(path);
     setInfo(null);
     setFileSettings(null);
+    setManual(false);
     setProbeError(null);
     setJob(IDLE_JOB);
     setLive(null);
@@ -186,7 +189,8 @@ function App() {
     setJobPlan(plan);
     cancelling.current = false;
     setLive(null);
-    const inputIntro = (info?.hint?.intro_ms ?? 0) / 1000;
+    // A file restored by hand has no tag to say so; its intro switch does.
+    const inputIntro = info?.hint ? info.hint.intro_ms / 1000 : manual && plan.intro ? INTRO_SECONDS : 0;
     setOutputOffset(mode === "scramble" ? (plan.intro ? INTRO_SECONDS : 0) : -inputIntro);
     try {
       const pending = runJob(
@@ -254,6 +258,32 @@ function App() {
     setPlayRequest((n) => n + 1);
   }
 
+  /**
+   * Restoring a file that carries no parameters: everything becomes the file's
+   * own, typed in by hand, so none of it lands in the saved settings. The size
+   * starts at the file's, which is the upload size and usually needs correcting.
+   */
+  function setManualRestore(on: boolean) {
+    if (!info) return;
+    setManual(on);
+    const size = { width: info.width, height: info.height };
+    setFileSettings(
+      on
+        ? {
+            ...size,
+            tile: settings.tile,
+            margin: settings.margin,
+            invert: settings.invert,
+            // A readable intro would have been found; most likely there is none.
+            intro: false,
+            audio: settings.audio,
+            audioMs: 0,
+            seed: settings.seed,
+          }
+        : size,
+    );
+  }
+
   /** Back to the shipped settings, keeping the output folder. Asks first: the seed goes too. */
   async function resetSettings() {
     const seedLine =
@@ -318,6 +348,8 @@ function App() {
               seedFromFile={info?.hint ? Boolean(info.hint.seed) : null}
               onReset={resetSettings}
               duration={info?.duration ?? null}
+              manual={info && !info.hint ? manual : null}
+              onManual={setManualRestore}
               onChange={changePlan}
             />
           </SettingsColumn>
@@ -326,7 +358,7 @@ function App() {
           outputDir={settings.outputDir}
           onOutputDir={(outputDir) => setSettings((current) => ({ ...current, outputDir }))}
           canRun={Boolean(file && info)}
-          scrambled={Boolean(info?.hint)}
+          scrambled={Boolean(info?.hint) || manual}
           share={share}
           onPreview={previewOutput}
           job={job}
