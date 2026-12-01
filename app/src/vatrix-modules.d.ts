@@ -46,3 +46,20 @@ declare module "@vatrix/audio" {
     size?: number;
   }): AudioHandle;
 }
+
+declare module "@vatrix/settings" {
+  /**
+   * The parameters line for a video description or a viewer, in the format
+   * the script's description import reads, plus where to get the script.
+   * `seedOmitted` when the seed is not one word and had to be left out.
+   */
+  export function shareText(plan: {
+    width: number;
+    height: number;
+    tile: number;
+    margin: number;
+    seed: string;
+    invert: boolean;
+    audioMirror: boolean;
+  }): { text: string; seedOmitted: boolean };
+}

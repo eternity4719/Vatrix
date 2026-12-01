@@ -8,6 +8,7 @@ import { SourcePanel } from "./components/SourcePanel";
 import { TitleBar } from "./components/TitleBar";
 import { type FramePair, type Mode, type VideoInfo, cancelJob, initialFile, probeVideo, runJob, setJobPaused } from "./ipc";
 import defaultSettings from "./default-settings.json";
+import { shareText } from "@vatrix/settings";
 
 /** Above the pixel field. */
 const Frame = styled.div`
@@ -76,6 +77,8 @@ function App() {
   ownSeed.current = settings.seed;
   const [job, setJob] = useState<JobState>(IDLE_JOB);
   const cancelling = useRef(false);
+  // The plan the last job ran with; settings may change while it runs or after.
+  const [jobPlan, setJobPlan] = useState<PlanSettings | null>(null);
   const [live, setLive] = useState<FramePair | null>(null);
   // How far the output's timeline is shifted by the intro, fixed when the job starts.
   const [outputOffset, setOutputOffset] = useState(0);
@@ -132,6 +135,7 @@ function App() {
   async function run(mode: Mode) {
     if (!file) return;
     setJob({ ...IDLE_JOB, running: true, mode });
+    setJobPlan(plan);
     cancelling.current = false;
     setLive(null);
     const inputIntro = (info?.hint?.intro_ms ?? 0) / 1000;
@@ -170,6 +174,17 @@ function App() {
     cancelling.current = true;
     if (!(await cancelJob())) cancelling.current = false;
   }
+
+  // What a viewer needs for the file just scrambled, as it was actually made.
+  const result = job.result;
+  const share =
+    job.mode === "scramble" && result && jobPlan
+      ? shareText({
+          ...jobPlan,
+          invert: jobPlan.invert && !result.invert_off_for_hdr,
+          audioMirror: result.audio_mirror,
+        }).text
+      : null;
 
   /** An edit in the panel goes to whoever owns the value: the file or the saved settings. */
   function changePlan(next: PlanSettings) {
@@ -226,6 +241,7 @@ function App() {
           onOutputDir={(outputDir) => setSettings((current) => ({ ...current, outputDir }))}
           canRun={Boolean(file && info)}
           scrambled={Boolean(info?.hint)}
+          share={share}
           job={job}
           onRun={run}
           onPause={pause}

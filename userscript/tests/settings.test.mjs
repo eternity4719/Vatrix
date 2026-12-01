@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Script } from 'node:vm';
 import {
   validateSettings, querySettings, descriptionSettings, videoPageKey,
-  pageSettings, rememberPageSettings, forgetPageSettings, userscriptDefaults,
+  pageSettings, rememberPageSettings, forgetPageSettings, userscriptDefaults, shareText,
 } from '../src/settings.js';
 import { pickAudioUrl } from '../src/audio.js';
 
@@ -93,6 +93,19 @@ test('inversion defaults to off and URL false is not truthy', () => {
   }
   assert.equal(validateSettings({ invert: true }, defaults).invert, true);
   for (const invert of ['on', '', 'no', 1, 0, []]) assert.throws(() => validateSettings({ invert }, defaults), /invert/);
+});
+
+test('the desktop share text imports back to the very same settings', () => {
+  const plan = { width: 1080, height: 1920, tile: 32, margin: 4, seed: '+007', invert: true, audioMirror: false };
+  const { text, seedOmitted } = shareText(plan);
+  assert.equal(seedOmitted, false);
+  assert.match(text, /vatrix\.user\.js/);
+  const imported = validateSettings(descriptionSettings(text), defaults);
+  for (const [name, value] of Object.entries(plan)) assert.equal(imported[name], value, name);
+  // Not one word: left out rather than cut short.
+  const spaced = shareText({ ...plan, seed: '我的 密码' });
+  assert.equal(spaced.seedOmitted, true);
+  assert.doesNotMatch(spaced.text, /seed 我的/);
 });
 
 test('the audio mirror can be stated in a description or URL, otherwise it follows the defaults', () => {

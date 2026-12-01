@@ -91,6 +91,26 @@ export function descriptionSettings(text) {
   return values;
 }
 
+/** Where viewers get the script; the same link it updates itself from. */
+export const SCRIPT_URL = 'https://github.com/WJZ-P/Vatrix/releases/latest/download/vatrix.user.js';
+
+/**
+ * What an uploader pastes into a video description or sends a viewer: every
+ * field {@link descriptionSettings} reads, so importing it gives back exactly
+ * these settings, then where to get the script. A seed with spaces or
+ * punctuation cannot be one description word; it is left out and said so.
+ */
+export function shareText({ width, height, tile, margin, seed, invert, audioMirror }) {
+  const seedFits = seed !== '' && !/[\s，,；;]/u.test(seed);
+  const fields = [`原始宽 ${width}，高 ${height}`, `tile ${tile}`, `margin ${margin}`];
+  if (seedFits) fields.push(`seed ${seed}`);
+  fields.push(`反色=${invert ? 1 : 0}`, `音频翻转=${audioMirror ? 1 : 0}`);
+  const lines = [`Vatrix 参数：${fields.join(' ')}`];
+  if (!seedFits) lines.push('seed 含空格或标点，写不进简介，请单独告诉观众。');
+  lines.push(`装 Vatrix 油猴脚本后打开播放页即可还原：${SCRIPT_URL}`);
+  return { text: lines.join('\n'), seedOmitted: !seedFits };
+}
+
 /** What a remembered page holds: the plan, never the global preferences. */
 const PLAN_FIELDS = ['width', 'height', 'tile', 'margin', 'seed', 'invert', 'audioMs', 'audioMirror'];
 

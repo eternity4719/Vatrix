@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { styled } from "@linaria/react";
@@ -160,13 +161,28 @@ interface Props {
   /** The loaded file carries Vatrix parameters, so it can only be restored. */
   scrambled: boolean;
   job: JobState;
+  /** After a scramble: the parameters line viewers need, see `shareText`. */
+  share: string | null;
   onRun: (mode: Mode) => void;
   onPause: (paused: boolean) => void;
   onCancel: () => void;
 }
 
 /** Where results go, how the current job is doing, and the two things the app does. */
-export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, onRun, onPause, onCancel }: Props) {
+export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, share, onRun, onPause, onCancel }: Props) {
+  const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
+  useEffect(() => setCopied("idle"), [share]);
+
+  async function copyShare() {
+    if (!share) return;
+    try {
+      await navigator.clipboard.writeText(share);
+      setCopied("done");
+    } catch {
+      setCopied("failed");
+    }
+  }
+
   async function pickDir() {
     const chosen = await open({ directory: true, multiple: false, defaultPath: outputDir || undefined });
     if (typeof chosen === "string") onOutputDir(chosen);
@@ -209,6 +225,11 @@ export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, onRu
           {job.mode === "scramble" && ` · 上传尺寸 ${result.upload_width} × ${result.upload_height}`}
           {result.invert_off_for_hdr && " · HDR 视频不支持反色，已自动关闭"}
         </span>
+        {share && (
+          <Button variant="ghost" size="small" title={share} onClick={copyShare}>
+            {copied === "done" ? "已复制" : copied === "failed" ? "复制失败" : "复制观看参数"}
+          </Button>
+        )}
         <Button variant="ghost" size="small" onClick={() => revealItemInDir(result.output)}>
           打开文件夹
         </Button>
