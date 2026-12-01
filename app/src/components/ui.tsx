@@ -210,15 +210,15 @@ const SliderBlock = styled.div`
   }
 `;
 
-/**
- * A setting picked on a fixed grid of values: name and current value on top,
- * the track, its range underneath and what the setting does below that.
- */
 /** The stop closest to `value`, the larger one on a tie. */
 export function nearestStop(stops: number[], value: number): number {
   return stops.reduce((best, stop) => (Math.abs(stop - value) <= Math.abs(best - value) ? stop : best), stops[0]);
 }
 
+/**
+ * A setting picked on a fixed grid of values: name and current value on top,
+ * the track, its range underneath and what the setting does below that.
+ */
 export function Slider({
   label,
   value,

@@ -31,9 +31,14 @@ export function tileStops(width: number, height: number): number[] {
 
 /** {@link tileStops}, or for a file restored by hand every tile an upload may have used. */
 export function planTileStops(width: number, height: number, manual: boolean): number[] {
-  const aligned = tileStops(width, height);
-  return manual ? [...new Set([...aligned, ...ANY_TILE])].sort((a, b) => a - b) : aligned;
+  return manual ? EVEN_TILES : tileStops(width, height);
 }
+
+/**
+ * Every even tile in the slider's range: an upload restored by hand may have
+ * used any of them (the command line scrambles with any even tile in it).
+ */
+const EVEN_TILES = Array.from({ length: (TILE_RANGE.max - TILE_RANGE.min) / 2 + 1 }, (_, i) => TILE_RANGE.min + i * 2);
 
 /** The nearest value a slider can show, for settings saved before the sliders existed. */
 export function snapToRange(value: number, { min, max, step }: { min: number; max: number; step: number }): number {
@@ -166,7 +171,9 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
   const [encoder, setEncoder] = useState<EncoderInfo | null | undefined>(undefined);
   const { width, height, tile, margin } = settings;
   // Restoring by hand must reach whatever tile the uploader used, aligned or not.
-  const stops = planTileStops(width, height, Boolean(manual));
+  const fitted = planTileStops(width, height, Boolean(manual));
+  // A scrambled file's own tile may lie off this video's stops (an old 32 on 1080p): show it where it is.
+  const stops = locked && !fitted.includes(tile) ? [...fitted, tile].sort((a, b) => a - b) : fitted;
   const set = (patch: Partial<PlanSettings>) => onChange(patch);
 
   useEffect(() => {
