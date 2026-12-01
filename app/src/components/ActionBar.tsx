@@ -13,6 +13,8 @@ export interface JobState {
   progress: Progress | null;
   result: JobResult | null;
   error: string | null;
+  /** Stopped by the user: no output, and nothing went wrong. */
+  cancelled: boolean;
 }
 
 const Bar = styled.footer`
@@ -158,10 +160,11 @@ interface Props {
   job: JobState;
   onRun: (mode: Mode) => void;
   onPause: (paused: boolean) => void;
+  onCancel: () => void;
 }
 
 /** Where results go, how the current job is doing, and the two things the app does. */
-export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause }: Props) {
+export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause, onCancel }: Props) {
   async function pickDir() {
     const chosen = await open({ directory: true, multiple: false, defaultPath: outputDir || undefined });
     if (typeof chosen === "string") onOutputDir(chosen);
@@ -186,6 +189,8 @@ export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause 
         <ProgressBar ratio={ratio} tone={job.mode === "restore" ? "violet" : "accent"} paused={job.paused} />
       </>
     );
+  } else if (job.cancelled) {
+    status = <span className="hint">已取消{verb}，没有生成文件</span>;
   } else if (job.error) {
     status = (
       <div className="error" title={job.error}>
@@ -229,9 +234,14 @@ export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause 
       <Status aria-live="polite">{status}</Status>
       <Actions>
         {busy && (
-          <Button size="large" onClick={() => onPause(!job.paused)}>
-            {job.paused ? "继续" : "暂停"}
-          </Button>
+          <>
+            <Button variant="ghost" size="large" onClick={onCancel}>
+              取消
+            </Button>
+            <Button size="large" onClick={() => onPause(!job.paused)}>
+              {job.paused ? "继续" : "暂停"}
+            </Button>
+          </>
         )}
         <Button variant="violet" size="large" disabled={!canRun || busy} onClick={() => onRun("restore")}>
           解密还原

@@ -158,6 +158,19 @@ fn set_job_paused(active: State<'_, ActiveJob>, paused: bool) -> bool {
     }
 }
 
+/// Stops the running job; `run_job` then fails with [`ffmpeg::CANCELLED`]
+/// and leaves no output. False when no job runs.
+#[tauri::command]
+fn cancel_job(active: State<'_, ActiveJob>) -> bool {
+    match active.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(control) => {
+            control.cancel();
+            true
+        }
+        None => false,
+    }
+}
+
 /// Lets the webview stream this one file over the asset protocol, so the
 /// player can show it. Nothing else on disk becomes readable.
 #[tauri::command]
@@ -180,6 +193,7 @@ pub fn run() {
             snapshot,
             run_job,
             set_job_paused,
+            cancel_job,
             allow_playback,
             hardware_encoder
         ])

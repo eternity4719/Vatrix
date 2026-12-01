@@ -6,7 +6,7 @@ import { PixelField } from "./components/PixelField";
 import { MARGIN_RANGE, PlanPanel, type PlanSettings, TILE_RANGE, snapToRange } from "./components/PlanPanel";
 import { SourcePanel } from "./components/SourcePanel";
 import { TitleBar } from "./components/TitleBar";
-import { type FramePair, type Mode, type VideoInfo, initialFile, probeVideo, runJob, setJobPaused } from "./ipc";
+import { type FramePair, type Mode, type VideoInfo, cancelJob, initialFile, probeVideo, runJob, setJobPaused } from "./ipc";
 import defaultSettings from "./default-settings.json";
 
 /** Above the pixel field. */
@@ -56,7 +56,7 @@ function loadSettings(): typeof DEFAULT_SETTINGS {
   }
 }
 
-const IDLE_JOB: JobState = { running: false, paused: false, mode: null, progress: null, result: null, error: null };
+const IDLE_JOB: JobState = { running: false, paused: false, mode: null, progress: null, result: null, error: null, cancelled: false };
 
 function App() {
   const [file, setFile] = useState<string | null>(null);
@@ -75,6 +75,7 @@ function App() {
   const ownSeed = useRef(settings.seed);
   ownSeed.current = settings.seed;
   const [job, setJob] = useState<JobState>(IDLE_JOB);
+  const cancelling = useRef(false);
   const [live, setLive] = useState<FramePair | null>(null);
   // How far the output's timeline is shifted by the intro, fixed when the job starts.
   const [outputOffset, setOutputOffset] = useState(0);
@@ -130,7 +131,8 @@ function App() {
 
   async function run(mode: Mode) {
     if (!file) return;
-    setJob({ running: true, paused: false, mode, progress: null, result: null, error: null });
+    setJob({ ...IDLE_JOB, running: true, mode });
+    cancelling.current = false;
     setLive(null);
     const inputIntro = (info?.hint?.intro_ms ?? 0) / 1000;
     setOutputOffset(mode === "scramble" ? (plan.intro ? INTRO_SECONDS : 0) : -inputIntro);
@@ -158,8 +160,15 @@ function App() {
       );
       setJob((current) => ({ ...current, running: false, paused: false, result }));
     } catch (reason) {
-      setJob((current) => ({ ...current, running: false, paused: false, error: String(reason) }));
+      // A job the user stopped ends in an error too; it is not a failure.
+      const cancelled = cancelling.current;
+      setJob((current) => ({ ...current, running: false, paused: false, cancelled, error: cancelled ? null : String(reason) }));
     }
+  }
+
+  async function cancel() {
+    cancelling.current = true;
+    if (!(await cancelJob())) cancelling.current = false;
   }
 
   /** An edit in the panel goes to whoever owns the value: the file or the saved settings. */
@@ -218,6 +227,7 @@ function App() {
           job={job}
           onRun={run}
           onPause={pause}
+          onCancel={cancel}
         />
       </Frame>
     </>

@@ -164,6 +164,11 @@ export function setJobPaused(paused: boolean): Promise<boolean> {
   return invoke<boolean>("set_job_paused", { paused });
 }
 
+/** Stops the running job; its `runJob` then rejects and no output is left. False when none is running. */
+export function cancelJob(): Promise<boolean> {
+  return invoke<boolean>("cancel_job");
+}
+
 /**
  * A URL the webview can stream `path` from, Range requests and all. Only
  * files passed through here are readable over the asset protocol, and its

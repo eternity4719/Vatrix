@@ -5,6 +5,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -732,6 +733,30 @@ pub fn scramble_audio(
     channels: usize,
     intro_seconds: Option<f64>,
 ) -> Result<TempFile, String> {
+    audio_pass(
+        tools,
+        input,
+        mode,
+        block_ms,
+        mirror,
+        channels,
+        intro_seconds,
+        &JobControl::default(),
+    )
+}
+
+/// [`scramble_audio`] that a job's `control` can pause and cancel.
+#[allow(clippy::too_many_arguments)]
+fn audio_pass(
+    tools: &Tools,
+    input: &str,
+    mode: Mode,
+    block_ms: u32,
+    mirror: bool,
+    channels: usize,
+    intro_seconds: Option<f64>,
+    control: &JobControl,
+) -> Result<TempFile, String> {
     let block = block_frames(block_ms, AUDIO_RATE);
     if block == 0 && (block_ms > 0 || !mirror) {
         return Err(format!("音频分块长度 {block_ms} ms 太短"));
@@ -873,6 +898,7 @@ pub fn scramble_audio(
             sink.write(&f32_to_pcm(&mirrored).collect::<Vec<_>>())?;
         }
         loop {
+            control.checkpoint()?;
             let filled =
                 fill(&mut pcm_in, &mut buffer).map_err(|e| format!("读取音频失败: {e}"))?;
             if filled == 0 {
@@ -923,10 +949,16 @@ pub fn scramble_audio(
     // the decoder may sit blocked on a full pipe until its reader is gone.
     drop(sink);
     drop(pcm_in);
+    if control.is_cancelled() {
+        kill(&mut [&mut decoder, &mut encoder]);
+    }
     let decoder_status = wait(&mut decoder);
     let encoder_status = wait(&mut encoder);
     let decoder_errors = decoder_errors.join().unwrap_or_default();
     let encoder_errors = encoder_errors.join().unwrap_or_default();
+    if control.is_cancelled() {
+        return Err(CANCELLED.into());
+    }
     if let Err(error) = pump {
         let details = [decoder_errors.trim(), encoder_errors.trim()]
             .into_iter()
@@ -1013,7 +1045,11 @@ fn f32_to_pcm(samples: &[f32]) -> impl Iterator<Item = u8> + '_ {
 pub struct JobControl {
     paused: Mutex<bool>,
     changed: Condvar,
+    cancelled: AtomicBool,
 }
+
+/// The error a cancelled job ends with.
+pub const CANCELLED: &str = "已取消";
 
 impl JobControl {
     pub fn set_paused(&self, paused: bool) {
@@ -1025,14 +1061,35 @@ impl JobControl {
         *self.paused.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Returns at once unless paused, then when resumed.
+    /// Stops the job at its next checkpoint, a paused one included.
+    pub fn cancel(&self) {
+        // Under the lock, so a job about to wait sees the flag or the wake-up.
+        let _paused = self.paused.lock().unwrap_or_else(|e| e.into_inner());
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.changed.notify_all();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Returns at once unless paused, then when resumed or cancelled.
     fn wait_while_paused(&self) {
         let paused = self.paused.lock().unwrap_or_else(|e| e.into_inner());
         drop(
             self.changed
-                .wait_while(paused, |paused| *paused)
+                .wait_while(paused, |paused| *paused && !self.is_cancelled())
                 .unwrap_or_else(|e| e.into_inner()),
         );
+    }
+
+    /// Waits out a pause, then fails if the job was cancelled.
+    fn checkpoint(&self) -> Result<(), String> {
+        self.wait_while_paused();
+        if self.is_cancelled() {
+            return Err(CANCELLED.into());
+        }
+        Ok(())
     }
 }
 
@@ -1108,8 +1165,10 @@ pub fn run_job_with_preview(
 
     // Audio runs in its own pass and reaches the encoder as a temporary
     // lossless file, so the video pipe below stays exactly as it was.
+    // Probing (and reading an intro) takes a moment; honour a cancel from then.
+    control.checkpoint()?;
     let audio_temp = if audio_ms > 0 || audio_mirror {
-        Some(scramble_audio(
+        Some(audio_pass(
             tools,
             &params.input,
             params.mode,
@@ -1117,6 +1176,7 @@ pub fn run_job_with_preview(
             audio_mirror,
             info.audio_channels,
             (intro_frames > 0).then_some(intro::INTRO_SECONDS),
+            control,
         )?)
     } else {
         None
@@ -1297,7 +1357,7 @@ pub fn run_job_with_preview(
             }
         }
         while {
-            control.wait_while_paused();
+            control.checkpoint()?;
             read_frame(&mut frames_in, &mut input).map_err(|e| format!("读取帧失败: {e}"))?
         } {
             // The intro carries no picture; drop it on restore.
@@ -1344,10 +1404,17 @@ pub fn run_job_with_preview(
     // a decoder still running after an error exits once its reader is gone.
     drop(frames_out);
     drop(frames_in);
+    // A cancelled encoder would otherwise finish (and faststart) the partial file.
+    if control.is_cancelled() {
+        kill(&mut [&mut decoder, &mut encoder]);
+    }
     let decoder_status = wait(&mut decoder);
     let encoder_status = wait(&mut encoder);
     let decoder_errors = decoder_errors.join().unwrap_or_default();
     let encoder_errors = encoder_errors.join().unwrap_or_default();
+    if control.is_cancelled() {
+        return Err(CANCELLED.into());
+    }
 
     if let Err(error) = pump {
         // A broken pipe usually means ffmpeg rejected its arguments; its own message is the useful one.
@@ -1429,6 +1496,13 @@ fn wait(child: &mut Child) -> bool {
     child.wait().map(|status| status.success()).unwrap_or(false)
 }
 
+/// Ends ffmpeg processes of a cancelled job; one already gone is fine.
+fn kill(children: &mut [&mut Child]) {
+    for child in children {
+        let _ = child.kill();
+    }
+}
+
 /// Reads until the buffer is full or the stream ends; returns the bytes read.
 fn fill(reader: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0;
@@ -1486,6 +1560,21 @@ mod tests {
         control.set_paused(false);
         worker.join().unwrap();
         assert!(passed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn cancelling_wakes_a_paused_job_and_fails_its_checkpoint() {
+        let control = Arc::new(JobControl::default());
+        assert!(control.checkpoint().is_ok());
+        control.set_paused(true);
+        let worker = {
+            let control = control.clone();
+            std::thread::spawn(move || control.checkpoint())
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!worker.is_finished(), "must hold while paused");
+        control.cancel();
+        assert_eq!(worker.join().unwrap(), Err(super::CANCELLED.to_string()));
     }
 
     #[test]

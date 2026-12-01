@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use vatrix_app_lib::ffmpeg::{
-    JobParams, Mode, Tools, WorkSize, fit, hardware_encoder, probe, run_job,
+    CANCELLED, JobControl, JobParams, Mode, Tools, WorkSize, fit, hardware_encoder, probe, run_job,
+    run_job_with_preview,
 };
 
 const SAMPLE: &str = concat!(
@@ -536,4 +537,60 @@ fn audio_an_mp4_cannot_hold_is_re_encoded() {
     };
     let scrambled = run_job(&tools, &params, |_| {}).unwrap();
     assert!(probe(&tools, &scrambled.output).unwrap().has_audio);
+}
+
+/// Cancelling mid-job stops both ffmpeg processes and leaves no output: the
+/// file is written under `.part`, so an earlier result of the same name stays.
+#[test]
+fn a_cancelled_job_leaves_no_output_and_keeps_the_earlier_one() {
+    let Ok(tools) = Tools::locate() else {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    };
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pipeline-cancel");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let source = out_dir.join("long.mp4");
+    let status = std::process::Command::new(tools_ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=320x192:rate=30:duration=20")
+        .args(["-f", "lavfi", "-i", "sine=sample_rate=48000:duration=20"])
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let earlier = out_dir.join("long.vatrix-t16m0.mp4");
+    std::fs::write(&earlier, b"an earlier result").unwrap();
+
+    let params = JobParams {
+        input: source.to_string_lossy().into_owned(),
+        output_dir: out_dir.to_string_lossy().into_owned(),
+        mode: Mode::Scramble,
+        width: 320,
+        height: 192,
+        tile: 16,
+        margin: 0,
+        seed: "cancel".into(),
+        invert: false,
+        intro: false,
+        seed_in_intro: false,
+        gpu: false,
+        audio_ms: 0,
+        audio_mirror: true,
+    };
+    let control = JobControl::default();
+    let result = run_job_with_preview(
+        &tools,
+        &params,
+        &control,
+        |progress| {
+            if progress.done >= 30 {
+                control.cancel();
+            }
+        },
+        |_| {},
+    );
+    assert_eq!(result.unwrap_err(), CANCELLED);
+    assert_eq!(std::fs::read(&earlier).unwrap(), b"an earlier result");
+    assert!(!out_dir.join("long.vatrix-t16m0.mp4.part").exists());
 }
