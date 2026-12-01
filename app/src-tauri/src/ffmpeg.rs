@@ -352,6 +352,10 @@ pub struct VideoInfo {
 }
 
 pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
+    // ffprobe's own word for this is an English "Permission denied" or the like.
+    if Path::new(path).is_dir() {
+        return Err("这是一个文件夹，请选择里面的视频文件".into());
+    }
     let output = command(&tools.ffprobe)
         .args([
             "-v",
@@ -1257,7 +1261,9 @@ pub fn run_job_with_preview(
     if !output_dir.is_dir() {
         return Err(format!("输出目录不存在: {}", output_dir.display()));
     }
-    let output_path = output_dir.join(output_name);
+    // The name only carries tile and margin: a second run with another seed
+    // would otherwise replace the first, perhaps already uploaded, result.
+    let output_path = unused_path(output_dir.join(output_name));
     // Written under a temporary name and moved into place once complete: a
     // failed job leaves neither a truncated file that still plays (the encoder
     // closes it cleanly on EOF) nor an earlier result overwritten.
@@ -1503,6 +1509,26 @@ fn wait(child: &mut Child) -> bool {
     child.wait().map(|status| status.success()).unwrap_or(false)
 }
 
+/// `path` if nothing is there yet, else the first free `name (2).ext`,
+/// `name (3).ext`… the way Windows numbers copies.
+fn unused_path(path: PathBuf) -> PathBuf {
+    if !path.exists() {
+        return path;
+    }
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let extension = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2u32..)
+        .map(|n| path.with_file_name(format!("{stem} ({n}){extension}")))
+        .find(|candidate| !candidate.exists())
+        .expect("some number is free")
+}
+
 /// Ends ffmpeg processes of a cancelled job; one already gone is fine.
 fn kill(children: &mut [&mut Child]) {
     for child in children {
@@ -1567,6 +1593,23 @@ mod tests {
         control.set_paused(false);
         worker.join().unwrap();
         assert!(passed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn an_existing_output_gets_a_numbered_name_instead_of_being_replaced() {
+        let dir = std::env::temp_dir().join(format!("vatrix-unused-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clip.vatrix-t32m0.mp4");
+        assert_eq!(super::unused_path(path.clone()), path);
+        std::fs::write(&path, b"first").unwrap();
+        let second = dir.join("clip.vatrix-t32m0 (2).mp4");
+        assert_eq!(super::unused_path(path.clone()), second);
+        std::fs::write(&second, b"second").unwrap();
+        assert_eq!(
+            super::unused_path(path),
+            dir.join("clip.vatrix-t32m0 (3).mp4")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -7,7 +7,7 @@ import { type FramePair, type Mode, type VideoInfo, snapshotUrl } from "../ipc";
 import { type PlayParams, Player } from "./Player";
 import { Badge, Button, Card, Note } from "./ui";
 
-const VIDEO_EXTENSIONS = ["mp4", "mkv", "mov", "webm", "m4v"];
+const VIDEO_EXTENSIONS = ["mp4", "mkv", "mov", "webm", "m4v", "flv", "avi", "wmv", "ts", "m2ts", "mts", "mpg", "mpeg", "3gp"];
 
 /** The empty state: the whole column is a drop target on a slowly drifting tile grid. */
 const Drop = styled.div`
@@ -469,6 +469,8 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
   // mid-job would reset the view while the job keeps running unseen.
   const running = useRef(job.running);
   running.current = job.running;
+  // Files left out of the last drop, which loads only its first.
+  const [skipped, setSkipped] = useState(0);
 
   useEffect(() => {
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
@@ -480,10 +482,14 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
         case "leave":
           setDragging(false);
           break;
-        case "drop":
+        case "drop": {
           setDragging(false);
-          if (!running.current && event.payload.paths[0]) onFile(event.payload.paths[0]);
+          const [first, ...rest] = event.payload.paths;
+          if (running.current || !first) break;
+          onFile(first);
+          setSkipped(rest.length);
           break;
+        }
       }
     });
     return () => {
@@ -492,8 +498,17 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
   }, [onFile]);
 
   async function pick() {
-    const chosen = await open({ multiple: false, filters: [{ name: "视频", extensions: VIDEO_EXTENSIONS }] });
-    if (typeof chosen === "string") onFile(chosen);
+    const chosen = await open({
+      multiple: false,
+      // ffmpeg reads far more than the common list; anything else is still a pick away.
+      filters: [
+        { name: "视频", extensions: VIDEO_EXTENSIONS },
+        { name: "所有文件", extensions: ["*"] },
+      ],
+    });
+    if (typeof chosen !== "string") return;
+    onFile(chosen);
+    setSkipped(0);
   }
 
   if (!file) {
@@ -501,7 +516,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
       <Drop data-active={dragging}>
         <img src="/icon.png" alt="" aria-hidden="true" />
         <h3>{dragging ? "松开即可载入" : "把视频拖到这里"}</h3>
-        <p>支持 {VIDEO_EXTENSIONS.join(" · ")}；加密后的文件拖进来会自动识别参数</p>
+        <p>支持 mp4、mkv、mov、flv 等常见格式；加密后的文件拖进来会自动识别参数</p>
         <Button variant="primary" onClick={pick}>
           选择视频…
         </Button>
@@ -553,6 +568,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
         </Badges>
       )}
       {error && <Note data-tone="error">{error}</Note>}
+      {skipped > 0 && <Note data-tone="muted">一次只处理一个视频，已载入第一个，另外 {skipped} 个没有载入。</Note>}
 
       {playing && file && info && (
         <Player key={file} path={file} info={info} params={playParams} restoreByDefault={Boolean(info.hint)} />

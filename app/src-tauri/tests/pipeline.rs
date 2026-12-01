@@ -154,7 +154,8 @@ fn scramble_then_restore_round_trips_through_ffmpeg() {
         (scrambled.upload_width, scrambled.upload_height),
         (1080, 1920)
     );
-    assert!(scrambled.output.ends_with("source.vatrix-t16m4.mp4"));
+    // Earlier runs in the same folder number the name: "source.vatrix-t16m4 (2).mp4".
+    assert!(scrambled.output.contains("source.vatrix-t16m4"));
     assert!(
         progress
             .last()
@@ -174,7 +175,7 @@ fn scramble_then_restore_round_trips_through_ffmpeg() {
 
     let restored = run_job(&tools, &params(&scrambled.output, Mode::Restore), |_| {}).unwrap();
     assert_eq!(restored.frames, info.frames);
-    assert!(restored.output.ends_with("source.restored.mp4"));
+    assert!(restored.output.contains("source.restored"));
     let restored_info = probe(&tools, &restored.output).unwrap();
     assert_eq!((restored_info.width, restored_info.height), (720, 1280));
 
@@ -592,7 +593,12 @@ fn a_cancelled_job_leaves_no_output_and_keeps_the_earlier_one() {
     );
     assert_eq!(result.unwrap_err(), CANCELLED);
     assert_eq!(std::fs::read(&earlier).unwrap(), b"an earlier result");
-    assert!(!out_dir.join("long.vatrix-t16m0.mp4.part").exists());
+    let leftovers = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == "part"))
+        .count();
+    assert_eq!(leftovers, 0, "no partial output may stay behind");
 }
 
 /// Inversion is on by default but only defined for SDR: an HDR source is

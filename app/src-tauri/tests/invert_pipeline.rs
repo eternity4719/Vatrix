@@ -108,7 +108,8 @@ fn full_and_limited_range_inputs_round_trip_with_inversion() {
         };
         let reference = rgb(&params.input);
         let scrambled = run_job(&tools, &params, |_| {}).unwrap();
-        assert!(scrambled.output.ends_with("-inv.mp4"));
+        // Earlier runs in the same folder number the name: "-inv (2).mp4".
+        assert!(scrambled.output.contains("-inv"));
         let info = probe(&tools, &scrambled.output).unwrap();
         let hint = info.hint.unwrap();
         assert!(hint.invert);
