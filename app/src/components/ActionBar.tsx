@@ -205,6 +205,7 @@ export function ActionBar({ outputDir, onOutputDir, canRun, job, onRun, onPause,
         <span className="text" title={result.output}>
           {result.frames} 帧 · {result.encoder} · 音频{describeAudio(result)}
           {job.mode === "scramble" && ` · 上传尺寸 ${result.upload_width} × ${result.upload_height}`}
+          {result.invert_off_for_hdr && " · HDR 视频不支持反色，已自动关闭"}
         </span>
         <Button variant="ghost" size="small" onClick={() => revealItemInDir(result.output)}>
           打开文件夹

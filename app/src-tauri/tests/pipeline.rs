@@ -594,3 +594,52 @@ fn a_cancelled_job_leaves_no_output_and_keeps_the_earlier_one() {
     assert_eq!(std::fs::read(&earlier).unwrap(), b"an earlier result");
     assert!(!out_dir.join("long.vatrix-t16m0.mp4.part").exists());
 }
+
+/// Inversion is on by default but only defined for SDR: an HDR source is
+/// scrambled without it, and its tag says so, rather than refused.
+#[test]
+fn an_hdr_source_is_scrambled_without_inversion() {
+    let Ok(tools) = Tools::locate() else {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    };
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pipeline-hdr");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let source = out_dir.join("hdr.mp4");
+    let status = std::process::Command::new(tools_ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=64x64:rate=10:duration=1")
+        // Tagged on the frames: ffmpeg takes colour properties from there.
+        .args([
+            "-vf",
+            "setparams=color_trc=smpte2084:color_primaries=bt2020:colorspace=bt2020nc",
+        ])
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let params = JobParams {
+        input: source.to_string_lossy().into_owned(),
+        output_dir: out_dir.to_string_lossy().into_owned(),
+        mode: Mode::Scramble,
+        width: 64,
+        height: 64,
+        tile: 16,
+        margin: 0,
+        seed: "hdr".into(),
+        invert: true,
+        intro: false,
+        seed_in_intro: false,
+        gpu: false,
+        audio_ms: 0,
+        audio_mirror: false,
+    };
+    let scrambled = run_job(&tools, &params, |_| {}).unwrap();
+    assert!(scrambled.invert_off_for_hdr);
+    let hint = probe(&tools, &scrambled.output)
+        .unwrap()
+        .hint
+        .expect("hint");
+    assert!(!hint.invert);
+}

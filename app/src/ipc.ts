@@ -93,6 +93,8 @@ export interface JobResult {
   audio_ms: number;
   /** Whether the spectrum mirror ran as well. */
   audio_mirror: boolean;
+  /** Inversion was asked for but left out, the source being HDR. */
+  invert_off_for_hdr: boolean;
 }
 
 /** "频谱翻转", "分块倒放 250 ms", both joined, or "未处理". */

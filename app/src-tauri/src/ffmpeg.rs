@@ -658,6 +658,8 @@ pub struct JobResult {
     pub audio_ms: u32,
     /// Whether the spectrum mirror ran as well.
     pub audio_mirror: bool,
+    /// Inversion was asked for but left out, the source being HDR.
+    pub invert_off_for_hdr: bool,
 }
 
 /// A scratch file that is removed when the job holding it ends, either way.
@@ -1113,14 +1115,18 @@ pub fn run_job_with_preview(
 ) -> Result<JobResult, String> {
     check_geometry(params.width, params.height, params.tile, params.margin)?;
     let info = probe(tools, &params.input)?;
-    if params.invert
-        && matches!(
-            info.color.transfer.as_deref(),
-            Some("smpte2084" | "arib-std-b67")
-        )
-    {
+    let hdr = matches!(
+        info.color.transfer.as_deref(),
+        Some("smpte2084" | "arib-std-b67")
+    );
+    // Inversion is defined on SDR's limited range. Inversion is on by default,
+    // so an HDR source is scrambled without it (the intro and tag say so)
+    // rather than refused; a file to restore was never inverted that way.
+    if params.invert && hdr && params.mode == Mode::Restore {
         return Err("反色模式仅支持 SDR；请先将 HDR 视频转换为 SDR。".into());
     }
+    let invert_off_for_hdr = params.invert && hdr;
+    let invert = params.invert && !hdr;
     // The plan runs on the padded work size; `params.width/height` is the source size.
     let work = fit(params.width, params.height, params.tile);
     let layout = Yuv420Layout::packed(work.width, work.height).map_err(|e| e.to_string())?;
@@ -1153,7 +1159,7 @@ pub fn run_job_with_preview(
             height: params.height,
             tile: params.tile,
             margin: params.margin,
-            invert: params.invert,
+            invert,
             audio_ms,
             audio_mirror,
             seed: params.seed_in_intro.then(|| seed_from_text(&params.seed)),
@@ -1202,7 +1208,7 @@ pub fn run_job_with_preview(
                 "{stem}.vatrix-t{}m{}{}.mp4",
                 params.tile,
                 params.margin,
-                if params.invert { "-inv" } else { "" }
+                if invert { "-inv" } else { "" }
             );
             let pad = if work.pad_right == 0 && work.pad_bottom == 0 {
                 "null".to_string()
@@ -1234,7 +1240,7 @@ pub fn run_job_with_preview(
     // Normalize BEFORE applying the limited-range complement. This also handles
     // platform transcodes that changed range; never interpret full-range bytes
     // as TV-range YUV. Keep the disabled path exactly as before.
-    let decode_filter = if params.invert {
+    let decode_filter = if invert {
         format!("{decode_filter},scale=in_range=auto:out_range=tv,format=yuv420p")
     } else {
         decode_filter
@@ -1302,7 +1308,7 @@ pub fn run_job_with_preview(
         .args(["-pix_fmt", "yuv420p"])
         .args(info.color.encoder_args())
         .args(["-movflags", "+faststart"]);
-    if params.invert {
+    if invert {
         encoder.args(["-color_range", "tv"]);
     }
     if params.mode == Mode::Scramble {
@@ -1316,7 +1322,7 @@ pub fn run_job_with_preview(
                 params.margin,
                 params.width,
                 params.height,
-                u8::from(params.invert),
+                u8::from(invert),
                 if intro_frames > 0 { (intro::INTRO_SECONDS * 1000.0) as u32 } else { 0 },
                 audio_ms,
                 u8::from(audio_mirror)
@@ -1380,7 +1386,7 @@ pub fn run_job_with_preview(
             result.map_err(|e| e.to_string())?;
             // Inversion commutes with tile copying. On restore, doing it after
             // discarding margins avoids processing pixels that will be thrown away.
-            if params.invert {
+            if invert {
                 invert_yuv420_limited(out_layout, &mut output).map_err(|e| e.to_string())?;
             }
             frames_out
@@ -1447,6 +1453,7 @@ pub fn run_job_with_preview(
         encoder: codec.to_string(),
         audio_ms,
         audio_mirror,
+        invert_off_for_hdr,
     })
 }
 
