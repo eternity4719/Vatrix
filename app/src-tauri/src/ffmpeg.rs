@@ -396,11 +396,21 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
     let frames = text(&video["nb_frames"])
         .and_then(|n| n.parse::<u64>().ok())
         .unwrap_or_else(|| (duration * fps).round() as u64);
-    let hint = text(&json["format"]["tags"]["comment"])
-        .and_then(|c| parse_hint(&c))
-        .or_else(|| read_intro(tools, path).map(PlanHint::from))
-        // Someone else's file: geometry it cannot really have is no hint at all.
-        .filter(|h| check_geometry(h.width, h.height, h.tile, h.margin).is_ok());
+    let tagged = text(&json["format"]["tags"]["comment"]).and_then(|c| parse_hint(&c));
+    let hint = match tagged {
+        // The tag leaves the seed out on purpose; an intro may still carry it,
+        // and a file passed on untouched keeps both.
+        Some(mut hint) if hint.intro_ms > 0 => {
+            hint.seed = read_intro(tools, path)
+                .and_then(|header| header.seed)
+                .map(|seed| seed.to_string());
+            Some(hint)
+        }
+        Some(hint) => Some(hint),
+        None => read_intro(tools, path).map(PlanHint::from),
+    }
+    // Someone else's file: geometry it cannot really have is no hint at all.
+    .filter(|h| check_geometry(h.width, h.height, h.tile, h.margin).is_ok());
 
     Ok(VideoInfo {
         path: path.to_string(),

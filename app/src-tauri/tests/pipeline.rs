@@ -450,3 +450,50 @@ fn frames_too_wide_for_the_gpu_encode_on_the_cpu() {
         eprintln!("note: no hardware encoder here, the fallback was not exercised");
     }
 }
+
+/// The metadata tag leaves the seed out on purpose; a file passed on untouched
+/// keeps the tag and the intro, and the seed has to come from the intro.
+#[test]
+fn a_tagged_file_still_reads_the_seed_from_its_intro() {
+    let Ok(tools) = Tools::locate() else {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    };
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pipeline-intro-seed");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let source = out_dir.join("source.mp4");
+    let status = std::process::Command::new(tools_ffmpeg())
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=640x360:rate=10:duration=2")
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let params = JobParams {
+        input: source.to_string_lossy().into_owned(),
+        output_dir: out_dir.to_string_lossy().into_owned(),
+        mode: Mode::Scramble,
+        width: 640,
+        height: 360,
+        tile: 32,
+        margin: 0,
+        seed: "12345".into(),
+        invert: false,
+        intro: true,
+        seed_in_intro: true,
+        gpu: false,
+        audio_ms: 0,
+        audio_mirror: false,
+    };
+    let scrambled = run_job(&tools, &params, |_| {}).unwrap();
+    let hint = probe(&tools, &scrambled.output)
+        .unwrap()
+        .hint
+        .expect("hint");
+    assert!(hint.intro_ms > 0, "read from the tag");
+    assert_eq!(
+        hint.seed,
+        Some(vatrix_core::seed_from_text("12345").to_string())
+    );
+}
