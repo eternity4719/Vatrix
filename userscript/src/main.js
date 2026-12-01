@@ -409,7 +409,8 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
     }
     /** Keeps the audio restorer in line with `enabled`, the block length and the mirror. */
     function syncAudio() {
-      const wanted = !dead && enabled && (settings.audioMs > 0 || settings.audioMirror) && Boolean(audio);
+      // An ad plays in the same element with its own, unscrambled sound.
+      const wanted = !dead && enabled && !site.suspended() && (settings.audioMs > 0 || settings.audioMirror) && Boolean(audio);
       const source = video.currentSrc || video.src || '';
       if (audioRestorer && (audioRestorer.blockMs !== settings.audioMs || audioRestorer.mirror !== settings.audioMirror
         || audioSource !== source)) {
@@ -494,8 +495,11 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
       if (dead || !enabled || !restorer || document.hidden) return;
       if (site.suspended()) {
         // An ad in the same video element: show it as it is and pick up again once it ends.
-        if (!pausedForAd) message('广告播放中，结束后自动继续还原。');
-        pausedForAd = true;
+        if (!pausedForAd) {
+          message('广告播放中，结束后自动继续还原。');
+          pausedForAd = true;
+          syncAudio();
+        }
         canvas.style.visibility = 'hidden';
         scheduleFrame();
         return;
@@ -503,6 +507,7 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
       if (pausedForAd) {
         pausedForAd = false;
         hasDrawn = false;
+        syncAudio();
       }
       if (video.readyState >= 2 && !video.seeking && video.videoWidth && video.videoHeight) {
         try {
