@@ -62,7 +62,18 @@ function App() {
   const [file, setFile] = useState<string | null>(null);
   const [info, setInfo] = useState<VideoInfo | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
+  /** The user's own choices, saved between runs. */
   const [settings, setSettings] = useState(loadSettings);
+  /**
+   * What the loaded file decides: its size, and for a scrambled file every
+   * value its tag or intro carries. Kept apart so restoring someone else's
+   * file never leaves their seed or switches in the saved settings.
+   */
+  const [fileSettings, setFileSettings] = useState<Partial<PlanSettings> | null>(null);
+  const plan: PlanSettings = { ...settings, ...fileSettings };
+  // Read when a file loads, to prefill the seed of a file that does not carry one.
+  const ownSeed = useRef(settings.seed);
+  ownSeed.current = settings.seed;
   const [job, setJob] = useState<JobState>(IDLE_JOB);
   const [live, setLive] = useState<FramePair | null>(null);
   // How far the output's timeline is shifted by the intro, fixed when the job starts.
@@ -80,6 +91,7 @@ function App() {
     const probe = ++latestProbe.current;
     setFile(path);
     setInfo(null);
+    setFileSettings(null);
     setProbeError(null);
     setJob(IDLE_JOB);
     setLive(null);
@@ -89,27 +101,22 @@ function App() {
       setInfo(probed);
       // A scrambled file knows its own geometry; anything else is treated as an original.
       const hint = probed.hint;
-      setSettings((current) => ({
-        ...current,
-        width: hint ? hint.width : probed.width,
-        height: hint ? hint.height : probed.height,
-        ...(hint
+      setFileSettings(
+        hint
           ? {
+              width: hint.width,
+              height: hint.height,
               tile: hint.tile,
               margin: hint.margin,
               invert: hint.invert ?? false,
               intro: hint.intro_ms > 0,
               audio: hint.audio_mirror,
               audioMs: hint.audio_ms,
-              ...(hint.seed ? { seed: hint.seed } : {}),
+              // Not in the intro: most likely the user's own upload, so start from their seed.
+              seed: hint.seed ?? ownSeed.current,
             }
-          : {
-              audioMs: 0,
-              // An earlier scrambled file may have left values the sliders cannot show.
-              tile: snapToRange(current.tile, TILE_RANGE),
-              margin: snapToRange(current.margin, MARGIN_RANGE),
-            }),
-      }));
+          : { width: probed.width, height: probed.height },
+      );
     } catch (reason) {
       if (probe === latestProbe.current) setProbeError(String(reason));
     }
@@ -126,25 +133,25 @@ function App() {
     setJob({ running: true, paused: false, mode, progress: null, result: null, error: null });
     setLive(null);
     const inputIntro = (info?.hint?.intro_ms ?? 0) / 1000;
-    setOutputOffset(mode === "scramble" ? (settings.intro ? INTRO_SECONDS : 0) : -inputIntro);
+    setOutputOffset(mode === "scramble" ? (plan.intro ? INTRO_SECONDS : 0) : -inputIntro);
     try {
       const result = await runJob(
         {
           input: file,
           outputDir: settings.outputDir,
           mode,
-          width: settings.width,
-          height: settings.height,
-          tile: settings.tile,
-          margin: settings.margin,
-          seed: settings.seed,
-          invert: settings.invert,
-          intro: settings.intro,
-          seedInIntro: settings.intro && settings.seedInIntro,
-          gpu: settings.gpu,
+          width: plan.width,
+          height: plan.height,
+          tile: plan.tile,
+          margin: plan.margin,
+          seed: plan.seed,
+          invert: plan.invert,
+          intro: plan.intro,
+          seedInIntro: plan.intro && plan.seedInIntro,
+          gpu: plan.gpu,
           // New files are mirrored only; an older file's reversal is undone on restore.
-          audioMs: mode === "restore" ? settings.audioMs : 0,
-          audioMirror: settings.audio,
+          audioMs: mode === "restore" ? plan.audioMs : 0,
+          audioMirror: plan.audio,
         },
         (progress) => setJob((current) => ({ ...current, progress })),
         setLive,
@@ -153,6 +160,15 @@ function App() {
     } catch (reason) {
       setJob((current) => ({ ...current, running: false, paused: false, error: String(reason) }));
     }
+  }
+
+  /** An edit in the panel goes to whoever owns the value: the file or the saved settings. */
+  function changePlan(next: PlanSettings) {
+    const fileKeys = Object.keys(fileSettings ?? {}) as (keyof PlanSettings)[];
+    const own: Partial<PlanSettings> = { ...next };
+    for (const key of fileKeys) delete own[key];
+    setSettings((current) => ({ ...current, ...own }));
+    if (fileKeys.length > 0) setFileSettings(Object.fromEntries(fileKeys.map((key) => [key, next[key]])));
   }
 
   async function pause(paused: boolean) {
@@ -174,24 +190,24 @@ function App() {
               job={{ running: job.running, mode: job.mode, output: job.result?.output ?? null, live }}
               outputOffset={outputOffset}
               playParams={{
-                width: settings.width,
-                height: settings.height,
-                tile: settings.tile,
-                margin: settings.margin,
-                seed: settings.seed,
-                invert: settings.invert,
-                audioMirror: settings.audio,
-                audioMs: settings.audioMs,
+                width: plan.width,
+                height: plan.height,
+                tile: plan.tile,
+                margin: plan.margin,
+                seed: plan.seed,
+                invert: plan.invert,
+                audioMirror: plan.audio,
+                audioMs: plan.audioMs,
               }}
               onFile={onFile}
             />
           </SourceColumn>
           <SettingsColumn>
             <PlanPanel
-              settings={settings}
+              settings={plan}
               hasFile={Boolean(info)}
               locked={Boolean(info?.hint)}
-              onChange={(next) => setSettings((current) => ({ ...current, ...next }))}
+              onChange={changePlan}
             />
           </SettingsColumn>
         </Main>
