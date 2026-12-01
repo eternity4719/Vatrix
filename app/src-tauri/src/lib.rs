@@ -117,7 +117,15 @@ async fn run_job(
     on_preview: Channel<InvokeResponseBody>,
 ) -> Result<JobResult, String> {
     let control = Arc::new(JobControl::default());
-    *active.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(control.clone());
+    {
+        // One job at a time: a second would leave the first unpausable and
+        // could write the same output file.
+        let mut slot = active.0.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return Err("已有任务在运行，请等它结束".into());
+        }
+        *slot = Some(control.clone());
+    }
     let result = tauri::async_runtime::spawn_blocking(move || {
         ffmpeg::run_job_with_preview(
             &Tools::locate()?,

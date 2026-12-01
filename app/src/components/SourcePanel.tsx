@@ -455,19 +455,24 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
   const outputUrl = useSnapshot(!job.running ? job.output : null, Math.max(0, seconds + outputOffset));
   const { ref: stageRef, layout } = useLayout(info ? info.width / info.height : 16 / 9);
 
+  // Read by the drop listener, which is registered once: a file dropped
+  // mid-job would reset the view while the job keeps running unseen.
+  const running = useRef(job.running);
+  running.current = job.running;
+
   useEffect(() => {
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
       switch (event.payload.type) {
         case "enter":
         case "over":
-          setDragging(true);
+          setDragging(!running.current);
           break;
         case "leave":
           setDragging(false);
           break;
         case "drop":
           setDragging(false);
-          if (event.payload.paths[0]) onFile(event.payload.paths[0]);
+          if (!running.current && event.payload.paths[0]) onFile(event.payload.paths[0]);
           break;
       }
     });
