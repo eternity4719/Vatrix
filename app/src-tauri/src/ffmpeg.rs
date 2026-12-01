@@ -673,8 +673,22 @@ impl TempFile {
         Ok(Self(path))
     }
 
+    /// `target` with `.part` appended, for a file written in place and only
+    /// given its real name by [`Self::finish`].
+    fn beside(target: &Path) -> Self {
+        let mut name = target.as_os_str().to_owned();
+        name.push(".part");
+        Self(PathBuf::from(name))
+    }
+
     pub fn path(&self) -> &Path {
         &self.0
+    }
+
+    /// Moves the finished file over `target`, replacing an earlier result.
+    fn finish(self, target: &Path) -> Result<(), String> {
+        std::fs::rename(&self.0, target)
+            .map_err(|e| format!("无法把输出改名为 {}: {e}", target.display()))
     }
 }
 
@@ -1178,6 +1192,10 @@ pub fn run_job_with_preview(
         return Err(format!("输出目录不存在: {}", output_dir.display()));
     }
     let output_path = output_dir.join(output_name);
+    // Written under a temporary name and moved into place once complete: a
+    // failed job leaves neither a truncated file that still plays (the encoder
+    // closes it cleanly on EOF) nor an earlier result overwritten.
+    let partial = TempFile::beside(&output_path);
 
     // Decoder: raw yuv420p frames at the plan's input size. Restore inputs may
     // have been rescaled by a platform, so they are scaled back to the upload size.
@@ -1246,8 +1264,9 @@ pub fn run_job_with_preview(
         ]);
     }
     encoder
-        .arg("-y")
-        .arg(&output_path)
+        // `.part` names no format, so say it.
+        .args(["-f", "mp4", "-y"])
+        .arg(partial.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -1349,6 +1368,7 @@ pub fn run_job_with_preview(
     if !encoder_status {
         return Err(format!("编码失败: {}", encoder_errors.trim()));
     }
+    partial.finish(&output_path)?;
     on_progress(Progress { done, total: done });
     Ok(JobResult {
         output: output_path.to_string_lossy().into_owned(),
