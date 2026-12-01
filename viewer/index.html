@@ -59,8 +59,17 @@ function schedule() {
 }
 
 function render() {
-  if (restorer && video.readyState >= 2) restorer.draw(video);
+  // Schedule first: one failed draw (a cross-origin frame, say) must not end the loop.
   schedule();
+  if (!restorer || video.readyState < 2) return;
+  try {
+    restorer.draw(video);
+  } catch (error) {
+    // Stop drawing rather than fail every frame; Load starts over.
+    status.textContent = String(error);
+    restorer.destroy();
+    restorer = null;
+  }
 }
 
 function applyParams() {
@@ -72,8 +81,10 @@ function applyParams() {
     seed: form.elements.seed.value,
     invert: form.elements.invert.checked,
   };
+  restorer?.destroy();
+  // Never leave the destroyed one in place: the next frame would draw with it.
+  restorer = null;
   try {
-    restorer?.destroy();
     restorer = createRestorer(gl, params);
   } catch (error) {
     status.textContent = String(error);
