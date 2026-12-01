@@ -22,8 +22,10 @@ class Element extends EventTarget {
   after(child) { this.nextElementSibling = child; child.parentElement = this.parentElement; }
   remove() { this.isConnected = false; }
   setAttribute() {}
-  focus() {}
+  focus() { this.focused = true; }
   select() { this.selected = true; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 640, bottom: 360, width: 640, height: 360 }; }
   getClientRects() { return [this.getBoundingClientRect()]; }
   attachShadow() { this.shadowRoot = new Shadow(); return this.shadowRoot; }
@@ -164,6 +166,19 @@ test('the actual form applies decoded parameters and exposes the script version'
   assert.equal(r.panel.form.elements.namedItem('width').value, 640);
   assert.match(r.panel.getElementById('intro-status').textContent, /已读取片头二维码/);
   assert.equal(r.panel.getElementById('build-version').textContent, 'vui-test');
+  // The intro carried no seed and this video is new: ask for it where it is typed.
+  assert.equal(r.panel.getElementById('panel').open, true);
+  assert.equal(r.panel.form.elements.namedItem('seed').focused, true);
+  assert.match(r.panel.getElementById('status').textContent, /片头里没有 seed/);
+});
+
+test('enter in the seed field applies it, the Apply button being folded away', async (t) => {
+  const r = setup(t, { result: header });
+  const seed = r.panel.form.elements.namedItem('seed');
+  seed.value = 'from-the-uploader';
+  const enter = Object.assign(new Event('keydown'), { key: 'Enter', isComposing: false });
+  seed.dispatchEvent(enter);
+  assert.match(r.panel.getElementById('status').textContent, /参数已应用/);
 });
 
 test('a rejected form opens the collapsed manual fields so the bad one can be shown', async (t) => {

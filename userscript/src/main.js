@@ -242,7 +242,7 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
         </section>
         <div class="intro"><span id="intro-status" role="status" aria-live="polite"></span><button id="scan-intro" class="link" type="button">识别当前画面</button></div>
         <p id="audio-status" role="status" aria-live="polite" hidden></p>
-        <label>seed<input name="seed" type="text" maxlength="4096" autocomplete="off" spellcheck="false"><small>片头二维码不含 seed 时，在这里填写</small></label>
+        <label>seed<input name="seed" type="text" maxlength="4096" autocomplete="off" spellcheck="false"><small>片头二维码不含 seed 时，在这里填写，按回车生效</small></label>
         <label class="option"><span>自动识别片头二维码<small>带 Vatrix 片头的视频会自动开启还原</small></span><input class="switch" name="autoIntro" type="checkbox" role="switch"></label>
         <details id="manual">
           <summary>手动参数<small>没有片头二维码时使用</small></summary>
@@ -373,6 +373,8 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
     }
     function applyIntroHeader(header) {
       if (dead) return false;
+      // Seen before: the viewer has already been asked for this video's seed.
+      const firstVisit = !pageMemory();
       fill({
         ...settings,
         width: header.width,
@@ -392,6 +394,15 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
       }
       if (!enabled) return false;
       rememberPage(settings, 'intro');
+      if (header.seed === null && firstVisit) {
+        // Whatever seed was left from another video only draws noise here; say so where it is typed.
+        open();
+        const seedInput = form.elements.namedItem('seed');
+        seedInput.focus({ preventScroll: true });
+        seedInput.select();
+        message('这个视频的片头里没有 seed：在上面填发布者给的 seed，按回车生效。', true);
+        return true;
+      }
       message(header.seed === null
         ? '已按片头二维码开启；片头不含 seed，沿用上面填的 seed。'
         : '已按片头二维码开启，本视频的参数已记住。');
@@ -596,6 +607,12 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
       } catch (error) { message(error.message, true); }
     });
     on(form, 'submit', (event) => { event.preventDefault(); apply(); });
+    // The seed sits outside the collapsed manual section, away from its Apply button.
+    on(form.elements.namedItem('seed'), 'keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      apply();
+    });
     on(scanButton, 'click', async () => {
       // A click must respond even if a different component failed during mount.
       introReport('scanning');
