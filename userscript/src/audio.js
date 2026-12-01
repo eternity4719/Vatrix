@@ -162,7 +162,8 @@ function silence(video, trace = () => {}) {
     try {
       let capture = captures.get(video);
       if (!capture) {
-        const context = new AudioContext();
+        // Shared with the realtime mirror below, which needs the same rate.
+        const context = new AudioContext({ sampleRate: AUDIO_RATE });
         unusedContext = context;
         // Do not attach a video to a suspended graph: that can stall its clock.
         if (context.state !== 'running') throw new Error('Web Audio context is not running; use mute fallback');
@@ -609,7 +610,13 @@ export function createRealtimeMirror({ video, report, fallback, createMirrorStre
   async function connect() {
     if (!capture) capture = captures.get(video) ?? null;
     if (!capture) {
-      const context = new AudioContext();
+      // The mirror's bins are laid out for 48 kHz. A context at the device's
+      // own rate (often 44.1 kHz) would shift every restored frequency.
+      const context = new AudioContext({ sampleRate: AUDIO_RATE });
+      if (context.sampleRate !== AUDIO_RATE) {
+        context.close().catch(() => {});
+        throw new Error(`Web Audio runs at ${context.sampleRate} Hz, the mirror needs ${AUDIO_RATE} Hz`);
+      }
       if (context.state !== 'running') {
         context.close().catch(() => {});
         return false;

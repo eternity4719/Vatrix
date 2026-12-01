@@ -6,7 +6,7 @@ import { createMirrorStream } from '../../viewer/vatrix.js';
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
-function setup(t, { running = true, captureError = null, workletError = null } = {}) {
+function setup(t, { running = true, captureError = null, workletError = null, honorsRate = true } = {}) {
   const env = { running, contexts: [], nodes: [], modules: [], reports: [], traces: [], fallbacks: 0 };
   class Node {
     constructor(kind) { this.kind = kind; this.targets = []; }
@@ -14,7 +14,9 @@ function setup(t, { running = true, captureError = null, workletError = null } =
     disconnect() { this.targets = []; }
   }
   class AudioContext {
-    constructor() {
+    // Without a rate the context runs at the output device's, here a 44.1 kHz headset.
+    constructor({ sampleRate } = {}) {
+      this.sampleRate = honorsRate && sampleRate ? sampleRate : 44100;
       this.state = env.running ? 'running' : 'suspended';
       this.destination = new Node('destination');
       this.audioWorklet = { addModule: async (url) => { env.modules.push(url); if (workletError) throw workletError; } };
@@ -74,6 +76,7 @@ test('the video sound goes through the mirror, frozen while paused and reset on 
   assert.deepEqual(context.source.targets, [node]);
   assert.deepEqual(node.targets, [context.destination]);
   assert.equal(r.handle.mode, 'realtime');
+  assert.equal(context.sampleRate, 48000, 'the mirror is laid out for 48 kHz, whatever the device runs at');
   assert.equal(r.video.muted, false, 'the player keeps its own mute and volume');
   assert.equal(r.env.reports.at(-1).state, 'ready');
   assert.deepEqual(node.messages, ['run']);
@@ -129,6 +132,15 @@ test('a video the page already captured falls back to the download restorer', as
   r.handle.disable();
   r.handle.enable();
   assert.deepEqual([r.fallbackHandle.disables, r.fallbackHandle.enables], [1, 2]);
+  assert.ok(r.env.traces.some((entry) => entry.event === 'realtime-failed'));
+});
+
+test('a context stuck at another rate is never wired up and falls back', async (t) => {
+  const r = setup(t, { honorsRate: false });
+  await flush();
+  assert.equal(r.env.fallbacks, 1);
+  assert.equal(r.env.nodes.length, 0, 'no mirror runs at the wrong rate');
+  assert.equal(r.env.contexts[0].state, 'closed');
   assert.ok(r.env.traces.some((entry) => entry.event === 'realtime-failed'));
 });
 

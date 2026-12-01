@@ -67,7 +67,7 @@ function setup(t, { captured = false, contextState = 'running', metadata = true,
     document,
     navigator: { userActivation: { hasBeenActive: captured } },
     AudioContext: class {
-      constructor() { counts.contexts++; this.state = contextState; this.destination = {}; }
+      constructor({ sampleRate = 44100 } = {}) { counts.contexts++; this.sampleRate = sampleRate; this.state = contextState; this.destination = {}; }
       createGain() { const gain = { gain: { value: 1 }, connect: (node) => node }; gains.push(gain); return gain; }
       createMediaElementSource(element) {
         if (attached.has(element)) throw new Error('media element captured twice');
