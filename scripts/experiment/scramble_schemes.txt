@@ -1,0 +1,12 @@
+# name prescale-width prescale-height tile margin neighbor|mirror rotate(0|1)
+t32-padded 1920 1080 32 0 neighbor 0
+t24 1920 1080 24 0 neighbor 0
+t40 1920 1080 40 0 neighbor 0
+t60 1920 1080 60 0 neighbor 0
+t120 1920 1080 120 0 neighbor 0
+t128-padded 1920 1080 128 0 neighbor 0
+t40-m4 1920 1080 40 4 neighbor 0
+t40-m4-mirror 1920 1080 40 4 mirror 0
+fit-t32-m4 1536 864 32 4 neighbor 0
+fit-t32-m4-mirror 1536 864 32 4 mirror 0
+t40-rotate 1920 1080 40 0 neighbor 1
