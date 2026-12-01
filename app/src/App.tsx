@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { styled } from "@linaria/react";
 
 import { ActionBar, type JobState } from "./components/ActionBar";
@@ -72,7 +72,12 @@ function App() {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   }, [settings]);
 
+  // Probing a scrambled file reads its intro and takes longer than a plain one:
+  // only the newest file's answer may land.
+  const latestProbe = useRef(0);
+
   const onFile = useCallback(async (path: string) => {
+    const probe = ++latestProbe.current;
     setFile(path);
     setInfo(null);
     setProbeError(null);
@@ -80,6 +85,7 @@ function App() {
     setLive(null);
     try {
       const probed = await probeVideo(path);
+      if (probe !== latestProbe.current) return;
       setInfo(probed);
       // A scrambled file knows its own geometry; anything else is treated as an original.
       const hint = probed.hint;
@@ -105,7 +111,7 @@ function App() {
             }),
       }));
     } catch (reason) {
-      setProbeError(String(reason));
+      if (probe === latestProbe.current) setProbeError(String(reason));
     }
   }, []);
 
