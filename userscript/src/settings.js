@@ -60,6 +60,8 @@ export function querySettings(search) {
     const value = query.get(`vc_${name}`) ?? (name === 'tile' ? query.get('vc_tail') : null);
     if (value !== null) settings[name] = value;
   }
+  const mirror = query.get('vc_mirror');
+  if (mirror !== null) settings.audioMirror = mirror;
   return settings;
 }
 
@@ -81,6 +83,11 @@ export function descriptionSettings(text) {
   const invert = /(?:\binvert\b|反色)\s*[:：=]?\s*(true|false|1|0)(?!\w)/iu.exec(text);
   if (/(?:\binvert\b|反色)/iu.test(text) && !invert) throw new Error('简介中的 invert 需要 true/false 或 1/0');
   values.invert = invert ? parseInvert(invert[1].toLowerCase()) : false;
+  // Optional: without it the mirror follows the defaults, which mirror, so an
+  // upload with untouched sound must say so or its sound gets mirrored.
+  const mirror = /(?:\bmirror\b|音频翻转|频谱翻转)\s*[:：=]?\s*(true|false|1|0)(?!\w)/iu.exec(text);
+  if (/(?:\bmirror\b|音频翻转|频谱翻转)/iu.test(text) && !mirror) throw new Error('简介中的音频翻转需要 true/false 或 1/0');
+  if (mirror) values.audioMirror = parseFlag(mirror[1].toLowerCase(), '音频翻转');
   return values;
 }
 

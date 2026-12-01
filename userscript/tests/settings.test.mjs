@@ -95,6 +95,17 @@ test('inversion defaults to off and URL false is not truthy', () => {
   for (const invert of ['on', '', 'no', 1, 0, []]) assert.throws(() => validateSettings({ invert }, defaults), /invert/);
 });
 
+test('the audio mirror can be stated in a description or URL, otherwise it follows the defaults', () => {
+  const description = '原始宽720 高1280 tile40 margin0 seed密码';
+  assert.equal(descriptionSettings(description).audioMirror, undefined);
+  assert.equal(validateSettings(descriptionSettings(description), defaults).audioMirror, defaults.audioMirror);
+  assert.equal(descriptionSettings(`${description} 音频翻转: 0`).audioMirror, false);
+  assert.equal(descriptionSettings(`${description} mirror=1`).audioMirror, true);
+  assert.throws(() => descriptionSettings(`${description} 音频翻转 开`), /音频翻转/);
+  assert.equal(validateSettings(querySettings('?vc_mirror=0'), defaults).audioMirror, false);
+  assert.equal(validateSettings(querySettings('?vc_mirror=true'), defaults).audioMirror, true);
+});
+
 test('description inversion is optional; explicit invalid values are rejected', () => {
   const description = '宽720 高1280 tile40 margin0 seed42';
   assert.equal(descriptionSettings(description).invert, false);

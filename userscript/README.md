@@ -145,6 +145,8 @@ B 站 video ──声音──▶ MediaElementSource ──▶ AudioWorklet（�
 
 **读取简介**仅解析 `#v_desc` 中明确标注的宽、高、tile/tail、margin、seed 五项字段，
 只填表单，不自动保存或启用。还可写 `invert=1` / `invert=0`（或 true/false）；省略时关闭反色，兼容旧视频。
+`音频翻转=1` / `音频翻转=0`（也可写 `mirror`）说明声音有没有做频谱翻转；省略时按默认的翻转处理，
+所以声音没动过的视频要写明 `音频翻转=0`。桌面端「复制分享参数」生成的文本这几项都会写全。
 简介中的 seed 使用无空白的单个词；复杂文字 seed 请手动输入。
 例如用户测试视频的参数行：
 
@@ -162,7 +164,8 @@ B 站 video ──声音──▶ MediaElementSource ──▶ AudioWorklet（�
 ```
 
 `vc_tail` 等同于 `vc_tile`，两者同时出现时以 `vc_tile` 为准。
-`vc_invert=1` / `vc_invert=true` 打开反色，`0` / `false` 关闭；未指定时沿用已保存值，首次默认为关闭。
+`vc_invert=1` / `vc_invert=true` 打开反色，`0` / `false` 关闭；未指定时沿用已保存值，首次跟随桌面端默认（开启）。
+`vc_mirror=1` / `0` 同理说明音频频谱翻转。
 URL 的值覆盖已保存值；URL 中的 `+` 要写成 `%2B`。
 URL 参数会进入站点请求和浏览器历史；需要保密的 seed 应在面板中填写，不放进链接。
 
