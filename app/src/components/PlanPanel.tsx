@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { styled } from "@linaria/react";
 
 import { type EncoderInfo, type PlanPreview, hardwareEncoder, planPreview } from "../ipc";
-import { Badge, Card, CardTitle, Field, Input, Label, Note, Slider, Switch } from "./ui";
+import { Badge, Button, Card, CardTitle, Field, Input, Label, Note, Slider, Switch } from "./ui";
+import defaultSettings from "../default-settings.json";
 
 /** The values the sliders offer; every one of them is valid for the core (even, margin ≤ 98). */
 export const TILE_RANGE = { min: 16, max: 256, step: 16 };
@@ -12,6 +13,26 @@ export const MARGIN_RANGE = { min: 0, max: 32, step: 4 };
 export function snapToRange(value: number, { min, max, step }: { min: number; max: number; step: number }): number {
   return Math.min(max, Math.max(min, min + Math.round((value - min) / step) * step));
 }
+
+/** Every install starts from this seed, the script's default too, so it keeps nothing private. */
+const DEFAULT_SEED = defaultSettings.seed;
+
+/** Twelve random digits, the first never 0: a number seed, which the intro QR can carry as is. */
+function randomSeed(): string {
+  const digits = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(digits, (byte, i) => (i === 0 ? 1 + (byte % 9) : byte % 10)).join("");
+}
+
+const SeedRow = styled.div`
+  display: flex;
+  gap: 8px;
+  align-items: center;
+
+  > input {
+    flex: 1;
+    min-width: 0;
+  }
+`;
 
 /** How the grid falls on the loaded video: the count of cells, and the upload size when it differs. */
 const GridInfo = styled.div`
@@ -179,7 +200,17 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile }:
       )}
       <Field>
         <Label>seed（数字或任意文字）</Label>
-        <Input type="text" spellCheck={false} value={settings.seed} onChange={(e) => set({ seed: e.currentTarget.value })} />
+        <SeedRow>
+          <Input type="text" spellCheck={false} value={settings.seed} onChange={(e) => set({ seed: e.currentTarget.value })} />
+          {!locked && (
+            <Button size="small" title="换成一个随机的 12 位数字" onClick={() => set({ seed: randomSeed() })}>
+              随机
+            </Button>
+          )}
+        </SeedRow>
+        {!locked && settings.seed === DEFAULT_SEED && !(settings.intro && settings.seedInIntro) && (
+          <Note data-tone="error">这是默认 seed，装了脚本的人都知道它，等于没设密码；点「随机」换一个。</Note>
+        )}
         {seedFromFile === true && <Note data-tone="muted">seed 已从这个视频的片头二维码读出。</Note>}
         {seedFromFile === false && (
           <Note>这个视频的片头里没有 seed，现在填的是你自己的；不是你加密的视频，请改成发布者给的 seed。</Note>
