@@ -181,7 +181,7 @@ const SliderBlock = styled.div`
     display: flex;
     justify-content: space-between;
     margin-top: -4px;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-3);
     font-variant-numeric: tabular-nums;
   }
@@ -485,7 +485,8 @@ const ButtonBase = styled.button`
     border-color: transparent;
     background-image: var(--accent-grad);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 8px 24px -10px rgba(56, 189, 248, 0);
-    color: #fff;
+    /* Dark on the bright gradient: about 5:1 where the label sits; white was 2.4–3.7. */
+    color: #04111f;
     font-weight: 600;
   }
 

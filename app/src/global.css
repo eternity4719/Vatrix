@@ -40,7 +40,8 @@
 
   --text: #eaf0fb;
   --text-2: #a6b2cc;
-  --text-3: #6a7793;
+  /* Above 4.5:1 on every panel background (#6a7793 was 3.9–4.4). */
+  --text-3: #7a87a3;
 
   --accent: #38bdf8;
   --accent-2: #3b82f6;
