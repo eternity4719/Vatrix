@@ -174,14 +174,17 @@ jobs:
           cargo build --release --locked -p vatrix-cli --target "$TARGET"
       - name: Round trip with the system ffmpeg
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          # What failed goes to an annotation, readable without signing in; job logs are not.
+          trap 'echo "::error title=round trip::line $LINENO: $BASH_COMMAND | $(tail -c 1500 err.log 2>/dev/null | tr "\n" " ")"' ERR
           vatrix="target/$TARGET/release/vatrix"
           ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30:duration=2 -f lavfi -i sine=duration=2 \
-            -c:v libx264 -pix_fmt yuv420p -c:a aac smoke.mp4
-          scrambled=$("$vatrix" scramble smoke.mp4 --cpu)
-          "$vatrix" probe "$scrambled" | tee probe.txt
+            -c:v libx264 -pix_fmt yuv420p -c:a aac smoke.mp4 2>>err.log
+          # A bare file name, as people type it: the output goes to the current directory.
+          scrambled=$("$vatrix" scramble smoke.mp4 --cpu 2>>err.log)
+          "$vatrix" probe "$scrambled" 2>>err.log | tee probe.txt
           grep -q "加密视频" probe.txt
-          restored=$("$vatrix" restore "$scrambled" --cpu)
+          restored=$("$vatrix" restore "$scrambled" --cpu 2>>err.log)
           ffmpeg -hide_banner -i "$restored" -i smoke.mp4 -lavfi "[0:v][1:v]psnr" -f null - 2>&1 | grep -o "average:[0-9.inf]*" | tee psnr.txt
           awk -F: '{ if ($2 + 0 < 30) { print "::error title=restore::PSNR " $2 " dB"; exit 1 } }' psnr.txt
       - name: Package

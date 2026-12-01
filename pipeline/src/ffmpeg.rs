@@ -1329,10 +1329,7 @@ pub fn run_job_with_preview(
     let decode_filter = with_inversion_range(decode_filter, invert);
     // An empty output directory means "next to the input".
     let output_dir = if params.output_dir.trim().is_empty() {
-        Path::new(&params.input)
-            .parent()
-            .map(Path::to_path_buf)
-            .ok_or("无法确定输入文件所在目录")?
+        beside(&params.input)?
     } else {
         PathBuf::from(&params.output_dir)
     };
@@ -1587,6 +1584,19 @@ fn wait(child: &mut Child) -> bool {
     child.wait().map(|status| status.success()).unwrap_or(false)
 }
 
+/// The folder holding `input`. A bare file name (`video.mp4`, as typed on a
+/// command line) has an empty parent, which is the current directory.
+fn beside(input: &str) -> Result<PathBuf, String> {
+    let parent = Path::new(input)
+        .parent()
+        .ok_or("无法确定输入文件所在目录")?;
+    Ok(if parent.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        parent.to_path_buf()
+    })
+}
+
 /// `path` if nothing is there yet, else the first free `name (2).ext`,
 /// `name (3).ext`… the way Windows numbers copies.
 fn unused_path(path: PathBuf) -> PathBuf {
@@ -1671,6 +1681,20 @@ mod tests {
         control.set_paused(false);
         worker.join().unwrap();
         assert!(passed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_bare_file_name_is_beside_the_current_directory() {
+        use std::path::PathBuf;
+        assert_eq!(super::beside("smoke.mp4").unwrap(), PathBuf::from("."));
+        assert_eq!(
+            super::beside("clips/smoke.mp4").unwrap(),
+            PathBuf::from("clips")
+        );
+        assert_eq!(
+            super::beside("/tmp/smoke.mp4").unwrap(),
+            PathBuf::from("/tmp")
+        );
     }
 
     #[test]
