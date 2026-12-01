@@ -166,6 +166,8 @@ interface Props {
   onRun: (mode: Mode) => void;
   onPause: (paused: boolean) => void;
   onCancel: () => void;
+  /** Loads a scrambled output and plays it restored. */
+  onPreview: (path: string) => void;
 }
 
 /** Seconds of recent progress the speed is measured over. */
@@ -208,7 +210,7 @@ function formatDuration(seconds: number): string {
 }
 
 /** Where results go, how the current job is doing, and the two things the app does. */
-export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, share, onRun, onPause, onCancel }: Props) {
+export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, share, onRun, onPause, onCancel, onPreview }: Props) {
   const rate = useRate(job);
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
   useEffect(() => setCopied("idle"), [share]);
@@ -266,6 +268,11 @@ export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, shar
           {job.mode === "scramble" && ` · 上传尺寸 ${result.upload_width} × ${result.upload_height}`}
           {result.invert_off_for_hdr && " · HDR 视频不支持反色，已自动关闭"}
         </span>
+        {job.mode === "scramble" && (
+          <Button variant="ghost" size="small" title="载入加密后的视频，按观众端的方式实时还原播放" onClick={() => onPreview(result.output)}>
+            看还原效果
+          </Button>
+        )}
         {share && (
           <Button variant="ghost" size="small" title={share} onClick={copyShare}>
             {copied === "done" ? "已复制" : copied === "failed" ? "复制失败" : "复制观看参数"}

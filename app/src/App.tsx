@@ -245,6 +245,15 @@ function App() {
         }).text
       : null;
 
+  // Bumped to open the player, after loading a file to watch it restored.
+  const [playRequest, setPlayRequest] = useState(0);
+
+  /** Loads the file just scrambled and plays it restored: what viewers with the script will see. */
+  function previewOutput(path: string) {
+    onFile(path);
+    setPlayRequest((n) => n + 1);
+  }
+
   /** Back to the shipped settings, keeping the output folder. Asks first: the seed goes too. */
   async function resetSettings() {
     const seedLine =
@@ -298,6 +307,7 @@ function App() {
                 audioMs: plan.audioMs,
               }}
               onFile={onFile}
+              playRequest={playRequest}
             />
           </SourceColumn>
           <SettingsColumn>
@@ -317,6 +327,7 @@ function App() {
           canRun={Boolean(file && info)}
           scrambled={Boolean(info?.hint)}
           share={share}
+          onPreview={previewOutput}
           job={job}
           onRun={run}
           onPause={pause}

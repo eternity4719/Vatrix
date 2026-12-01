@@ -300,6 +300,8 @@ interface Props {
   /** What the player restores with: the current settings. */
   playParams: PlayParams;
   onFile: (path: string) => void;
+  /** Bumped to switch to the player, e.g. for a file just loaded to be watched restored. */
+  playRequest: number;
 }
 
 /** The frame preview: the stage and its timeline. */
@@ -445,10 +447,13 @@ function LiveCanvas({ image }: { image: ImageData }) {
 }
 
 /** The video being worked on: a drop target while empty, then its details and live or scrubbable frames. */
-export function SourcePanel({ file, info, error, job, outputOffset, playParams, onFile }: Props) {
+export function SourcePanel({ file, info, error, job, outputOffset, playParams, onFile, playRequest }: Props) {
   const [dragging, setDragging] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [view, setView] = useState<"frames" | "play">("frames");
+  useEffect(() => {
+    if (playRequest > 0) setView("play");
+  }, [playRequest]);
   // A running job shows its live frames instead.
   const playing = view === "play" && !job.running && Boolean(info);
   const duration = info?.duration ?? 0;
