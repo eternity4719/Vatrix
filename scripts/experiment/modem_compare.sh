@@ -15,7 +15,19 @@
 # carrier below 4 kHz, less above, and nothing above ~16 kHz (aac128) or ~4 kHz
 # (aac32). Thinning the carriers raises their SNR but on/off detection fails
 # (20–70 % errors), so it never pays. A compressed track would get Opus ~24k at
-# the best Bilibili tier and ~6–7k at the 64k tier: speech only. Not pursued.
+# the best Bilibili tier and ~6–7k at the 64k tier: speech only.
+# aac192 / opus160 (added later): 31–42 / 29–35 kbps.
+#
+# On Bilibili itself, 2026-12-04: a private 90 s upload (AAC 192k, three 30 s
+# probes: 2048/1, 2048/0.5, 1024/1), every audio tier fetched back with the
+# uploader's cookies (practical kbps per probe):
+#   30280  AAC-LC 48 kHz stereo, ~250 kbps (variable rate, maxed out by the probe)  48 / 70 / 65
+#   30232  ~123 kbps, nothing above ~16 kHz                                          34 / 37 / 39
+#   30216  ~66 kbps, nothing above ~4 kHz                                            9 / 8 / 9
+# The top tier is nearly as good as the upload itself (50 / 74 / 68). A viewer
+# script that fetches 30280 on its own, whatever tier the player picked,
+# could carry Opus ~48k; from the middle tier, ~24k. These rates assume
+# perfect sync and a channel estimate over the whole probe.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
