@@ -1,34 +1,52 @@
-// Worker for viewer/strong.html: fetches a carrier, decodes it with WebCodecs,
-// reads, corrects and decrypts every frame, decodes the hidden stream and
-// posts its frames (VideoFrame, transferred) to the page: at most FRAMES_OUT
-// decoded at a time, with up to RECORDS_AHEAD compressed frames buffered.
-import { demuxFmp4 } from './fmp4.js';
-import { HEIGHT, RS_K, RS_N, RecordReader, WIDTH, deriveKey, openCarrier, readCarrier } from './strong.js';
+// High-strength picture decoder, run as a worker by the test page
+// (viewer/strong.html, as a module) and by the userscript (bundled into a
+// classic worker by userscript/build.mjs).
+//
+// It reads the carrier fragment by fragment (a whole file, or byte ranges of
+// a DASH stream), decodes it with WebCodecs, reads, corrects and decrypts each
+// frame, and decodes the hidden stream just in time: at most FRAMES_OUT
+// decoded frames are out with the page, up to RECORDS_AHEAD compressed ones
+// wait here. A seek restarts at the fragment holding the new time.
+//
+// Messages in:  start { source, meta, seed, from } · seek { time } · consumed { count } · stop
+//   source is { kind: 'file', url } or { kind: 'dash', urls, init: 'a-b', index: 'c-d', referrer }
+// Messages out: loaded · frame { frame, index, ahead } · stats · done · error
+import { parseFragments, parseInit, parseSidx, scanFragments } from './fmp4.js';
+import { HEIGHT, RS_K, RS_N, RecordReader, WIDTH, correctCarrier, decryptCarrier, deriveKey, readCarrier } from './strong.js';
 
 const FRAMES_OUT = 4;
 const RECORDS_AHEAD = 90;
+
 let inFlight = 0;
-/** Set once playback starts: decodes more as soon as the page frees a frame. */
-let feedHook = null;
 let wake = null;
-// Woken by decoder output, queue drain or the page consuming frames; the
-// timeout keeps a missed wake-up from stalling the pipeline.
 const sleep = () => new Promise((ok) => { wake = ok; setTimeout(ok, 10); });
 const poke = () => { const w = wake; wake = null; w?.(); };
 
-self.onmessage = ({ data }) => {
-  if (data.type === 'consumed') {
-    inFlight -= data.count;
-    feedHook?.();
-    poke();
-  }
-  if (data.type === 'start') start(data).catch((error) => self.postMessage({ type: 'error', message: String(error?.message ?? error) }));
-};
-
 const stats = {
   carriers: 0, corrected: 0, worst: 0, limit: (RS_N - RS_K) / 2, rescued: 0, rs: 0, auth: 0, records: 0, skipped: 0, hidden: 0,
-  copyMs: 0, readMs: 0, openMs: 0, path: '', format: '', size: '', windowStart: 0, windowCarriers: 0, fps: 0,
+  copyMs: 0, readMs: 0, openMs: 0, path: '', format: '', size: '', windowStart: 0, windowCarriers: 0, fps: 0, ahead: 0, fetchMs: 0,
 };
+
+let player = null;
+
+self.onmessage = ({ data }) => {
+  if (data.type === 'start') {
+    player?.stop();
+    player = createPlayer(data);
+    player.run(data.from ?? 0);
+  } else if (data.type === 'seek') {
+    player?.run(data.time);
+  } else if (data.type === 'consumed') {
+    inFlight = Math.max(0, inFlight - data.count);
+    player?.feed();
+    poke();
+  } else if (data.type === 'stop') {
+    player?.stop();
+    player = null;
+  }
+};
+
+const fail = (error) => self.postMessage({ type: 'error', message: String(error?.message ?? error) });
 
 /** Y, U, V of an RGB frame (BT.709 limited), for frames copyTo cannot hand over or that need scaling. */
 let canvas = null, context = null;
@@ -40,9 +58,7 @@ function planesFromCanvas(frame) {
   const y = new Uint8Array(WIDTH * HEIGHT);
   const u = new Uint8Array(WIDTH * HEIGHT / 4);
   const v = new Uint8Array(WIDTH * HEIGHT / 4);
-  for (let i = 0, p = 0; i < y.length; i++, p += 4) {
-    y[i] = 16 + 0.1826 * rgba[p] + 0.6142 * rgba[p + 1] + 0.0620 * rgba[p + 2];
-  }
+  for (let i = 0, p = 0; i < y.length; i++, p += 4) y[i] = 16 + 0.1826 * rgba[p] + 0.6142 * rgba[p + 1] + 0.0620 * rgba[p + 2];
   for (let cy = 0; cy < HEIGHT / 2; cy++) {
     for (let cx = 0; cx < WIDTH / 2; cx++) {
       const p = ((cy * 2) * WIDTH + cx * 2) * 4;
@@ -56,108 +72,84 @@ function planesFromCanvas(frame) {
 
 let copyBuffer = null;
 async function planesOf(frame) {
-  const native = frame.codedWidth >= WIDTH && frame.displayWidth === WIDTH && frame.displayHeight === HEIGHT;
+  const native = frame.displayWidth === WIDTH && frame.displayHeight === HEIGHT;
   if (native && (frame.format === 'I420' || frame.format === 'NV12')) {
     const size = frame.allocationSize();
     if (!copyBuffer || copyBuffer.length < size) copyBuffer = new Uint8Array(size);
     const layout = await frame.copyTo(copyBuffer);
     stats.path = 'copyTo';
-    if (frame.format === 'I420') {
-      return {
-        y: copyBuffer.subarray(layout[0].offset), yStride: layout[0].stride,
-        u: copyBuffer.subarray(layout[1].offset), uStride: layout[1].stride,
-        v: copyBuffer.subarray(layout[2].offset), vStride: layout[2].stride, chromaStep: 1,
-      };
-    }
-    return {
-      y: copyBuffer.subarray(layout[0].offset), yStride: layout[0].stride,
-      u: copyBuffer.subarray(layout[1].offset), uStride: layout[1].stride,
-      v: copyBuffer.subarray(layout[1].offset + 1), vStride: layout[1].stride, chromaStep: 2,
-    };
+    const chroma = frame.format === 'I420'
+      ? { u: copyBuffer.subarray(layout[1].offset), uStride: layout[1].stride, v: copyBuffer.subarray(layout[2].offset), vStride: layout[2].stride, chromaStep: 1 }
+      : { u: copyBuffer.subarray(layout[1].offset), uStride: layout[1].stride, v: copyBuffer.subarray(layout[1].offset + 1), vStride: layout[1].stride, chromaStep: 2 };
+    return { y: copyBuffer.subarray(layout[0].offset), yStride: layout[0].stride, ...chroma };
   }
   stats.path = 'canvas';
   return planesFromCanvas(frame);
 }
 
-async function start({ carrierUrl, meta, seed }) {
-  const response = await fetch(carrierUrl);
-  if (!response.ok) throw new Error(`载体下载失败：HTTP ${response.status}`);
-  const buffer = await response.arrayBuffer();
-  const track = demuxFmp4(buffer);
-  const key = await deriveKey(seed, Uint8Array.from(meta.salt.match(/../g), (h) => parseInt(h, 16)));
-  const base = Math.min(...track.samples.map((s) => s.cts));
-  self.postMessage({ type: 'loaded', carriers: track.samples.length, codec: track.codec, width: track.width, height: track.height });
+/** Where the carrier's bytes come from: the track, its fragments with times, and a fetch per fragment. */
+async function openSource(source, signal) {
+  if (source.kind === 'file') {
+    const response = await fetch(source.url, { signal });
+    if (!response.ok) throw new Error(`载体下载失败：HTTP ${response.status}`);
+    const buffer = await response.arrayBuffer();
+    const track = parseInit(buffer);
+    const fragments = scanFragments(buffer).map((f) => ({ ...f, samples: parseFragments(buffer.slice(f.start, f.end), track) }));
+    for (const f of fragments) f.time = f.samples[0].dts / track.timescale;
+    return { track, fragments, load: async (f) => buffer.slice(f.start, f.end) };
+  }
+  // DASH: an init range, a sidx range, then one range per fragment. Mirrors are tried in turn.
+  const get = async (range, signal) => {
+    let last = null;
+    for (const url of source.urls) {
+      try {
+        const t0 = performance.now();
+        // A blob worker sends no Referer of its own; Bilibili's CDN refuses requests without one.
+        const response = await fetch(url, { headers: { Range: `bytes=${range}` }, referrer: source.referrer ?? '', signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const buffer = await response.arrayBuffer();
+        stats.fetchMs += performance.now() - t0;
+        return buffer;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        last = error;
+      }
+    }
+    throw new Error(`载体下载失败：${last?.message ?? last}`);
+  };
+  const track = parseInit(await get(source.init, signal));
+  const indexFrom = Number(source.index.split('-')[0]);
+  const fragments = parseSidx(await get(source.index, signal), indexFrom);
+  return { track, fragments, load: (f, s) => get(`${f.start}-${f.end - 1}`, s) };
+}
 
-  const hidden = new VideoDecoder({
-    output: (frame) => {
-      inFlight++;
-      stats.hidden++;
-      self.postMessage({ type: 'frame', frame, index: Math.round(frame.timestamp * meta.fps / 1e6), ahead: pending.length }, [frame]);
-      poke();
-    },
-    error: (e) => self.postMessage({ type: 'error', message: `隐藏视频解码出错：${e.message}` }),
-  });
-  hidden.addEventListener('dequeue', poke);
-  hidden.configure({ codec: meta.codec, optimizeForLatency: true });
+/**
+ * Where the platform's timestamps put frame 0 is not known (reordering
+ * delay, edit lists); the frame index is part of the encryption, so the first
+ * frame that decrypts at some small offset settles it.
+ */
+const SHIFTS = [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6];
 
-  const queue = [];
-  const carrier = new VideoDecoder({
-    output: (frame) => { queue.push(frame); poke(); },
-    error: (e) => self.postMessage({ type: 'error', message: `载体解码出错：${e.message}` }),
-  });
-  carrier.addEventListener('dequeue', poke);
-  carrier.configure({ codec: track.codec, description: track.description });
-
-  const reader = new RecordReader();
-  let needKey = true;
-  stats.windowStart = performance.now();
+function createPlayer({ source, meta, seed }) {
+  let session = 0;
+  let abort = null;
+  let opened = null;
+  let carrier = null, hidden = null;
+  let pending = [];
+  let minIndex = 0;
+  let shift = null;
+  const keyPromise = deriveKey(seed, Uint8Array.from(meta.salt.match(/../g), (h) => parseInt(h, 16)));
   const report = setInterval(() => {
     const now = performance.now();
-    stats.fps = stats.windowCarriers * 1000 / (now - stats.windowStart);
+    stats.fps = stats.windowCarriers * 1000 / Math.max(1, now - stats.windowStart);
     stats.windowStart = now;
     stats.windowCarriers = 0;
+    stats.ahead = pending.length;
     self.postMessage({ type: 'stats', stats: { ...stats } });
   }, 500);
 
-  async function process(frame) {
-    const index = Math.round((frame.timestamp - base * 1e6 / track.timescale) * meta.fps / 1e6);
-    stats.format = String(frame.format);
-    stats.size = `${frame.displayWidth}×${frame.displayHeight}`;
-    const t0 = performance.now();
-    let planes;
-    try { planes = await planesOf(frame); } finally { frame.close(); }
-    const t1 = performance.now();
-    const { coded, confidence } = readCarrier(planes);
-    const t2 = performance.now();
-    const opened = await openCarrier(key, index, coded, confidence);
-    const t3 = performance.now();
-    stats.copyMs += t1 - t0;
-    stats.readMs += t2 - t1;
-    stats.openMs += t3 - t2;
-    stats.carriers++;
-    stats.windowCarriers++;
-    if (opened.failed) {
-      stats[opened.failed]++;
-      reader.lose();
-      needKey = true;
-      return;
-    }
-    stats.corrected += opened.corrected;
-    stats.worst = Math.max(stats.worst, opened.worst);
-    stats.rescued += opened.rescued;
-    for (const record of reader.push(index, opened.firstRecord, opened.payload)) {
-      stats.records++;
-      if (needKey && !record.key) { stats.skipped++; continue; }
-      needKey = false;
-      pending.push(record);
-    }
-  }
-
-  // Decoded frames are scarce (a hardware decoder has a small pool), so the
-  // buffer is kept compressed and decoded just in time for the page.
-  const pending = [];
   function feed() {
-    while (pending.length && inFlight + hidden.decodeQueueSize < FRAMES_OUT) {
+    while (hidden && pending.length && inFlight + hidden.decodeQueueSize < FRAMES_OUT) {
       const record = pending.shift();
       hidden.decode(new EncodedVideoChunk({
         type: record.key ? 'key' : 'delta', timestamp: record.index * 1e6 / meta.fps, duration: 1e6 / meta.fps, data: record.data,
@@ -165,32 +157,150 @@ async function start({ carrierUrl, meta, seed }) {
     }
     stats.ahead = pending.length;
   }
-  feedHook = feed;
 
-  let next = 0;
-  while (next < track.samples.length || queue.length || carrier.decodeQueueSize) {
-    while (next < track.samples.length && carrier.decodeQueueSize < 4 && queue.length < 4) {
-      const s = track.samples[next++];
-      carrier.decode(new EncodedVideoChunk({
-        type: s.key ? 'key' : 'delta', timestamp: s.cts * 1e6 / track.timescale, duration: s.duration * 1e6 / track.timescale,
-        data: new Uint8Array(buffer, s.offset, s.size),
-      }));
-    }
-    if (next >= track.samples.length && !queue.length) await carrier.flush();
-    // Decoder output comes in presentation order; process strictly one at a time.
-    while (queue.length) {
-      feed();
-      while (pending.length >= RECORDS_AHEAD) { await sleep(); feed(); }
-      await process(queue.shift());
-    }
-    feed();
-    if (!queue.length && next < track.samples.length) await sleep();
+  function resetDecoders(track, queue) {
+    for (const decoder of [carrier, hidden]) if (decoder && decoder.state !== 'closed') decoder.close();
+    for (const frame of queue.splice(0)) frame.close();
+    hidden = new VideoDecoder({
+      output: (frame) => {
+        const index = Math.round(frame.timestamp * meta.fps / 1e6);
+        if (index < minIndex) { frame.close(); poke(); return; } // decoded only as a reference for later frames
+        inFlight++;
+        stats.hidden++;
+        self.postMessage({ type: 'frame', frame, index, ahead: pending.length }, [frame]);
+        poke();
+      },
+      error: (e) => fail(`隐藏视频解码出错：${e.message}`),
+    });
+    hidden.addEventListener('dequeue', poke);
+    hidden.configure({ codec: meta.codec, optimizeForLatency: true });
+    carrier = new VideoDecoder({
+      output: (frame) => { queue.push(frame); poke(); },
+      error: (e) => fail(`载体解码出错：${e.message}`),
+    });
+    carrier.addEventListener('dequeue', poke);
+    carrier.configure({ codec: track.codec, description: track.description });
   }
-  while (pending.length) { feed(); await sleep(); }
-  await hidden.flush();
-  clearInterval(report);
-  self.postMessage({ type: 'stats', stats: { ...stats } });
-  self.postMessage({ type: 'done' });
-  carrier.close();
-  hidden.close();
+
+  async function run(time) {
+    const my = ++session;
+    abort?.abort();
+    abort = new AbortController();
+    const signal = abort.signal;
+    const live = () => my === session;
+    pending = [];
+    minIndex = Math.floor(time * meta.fps);
+    const queue = [];
+    try {
+      opened ??= await openSource(source, signal);
+      const key = await keyPromise;
+      if (!live()) return;
+      const { track, fragments } = opened;
+      self.postMessage({ type: 'loaded', carriers: fragments.length, codec: track.codec, width: track.width, height: track.height });
+      resetDecoders(track, queue);
+      const reader = new RecordReader();
+      let needKey = true;
+      let first = fragments.findLastIndex((f) => f.time <= time + 1e-6);
+      if (first < 0) first = 0;
+
+      const process = async (frame) => {
+        const raw = Math.round(frame.timestamp / 1e6 * meta.fps);
+        stats.format = String(frame.format);
+        stats.size = `${frame.displayWidth}×${frame.displayHeight}`;
+        const t0 = performance.now();
+        let planes;
+        try { planes = await planesOf(frame); } finally { frame.close(); }
+        const t1 = performance.now();
+        const { coded, confidence } = readCarrier(planes);
+        const t2 = performance.now();
+        const fixed = correctCarrier(coded, confidence);
+        let result = fixed;
+        let index = raw + (shift ?? 0);
+        if (!fixed.failed) {
+          for (const candidate of shift === null ? SHIFTS : [shift]) {
+            index = raw + candidate;
+            result = { ...fixed, ...(await decryptCarrier(key, index, fixed.cipher)) };
+            if (!result.failed) { shift = candidate; break; }
+          }
+        }
+        stats.copyMs += t1 - t0;
+        stats.readMs += t2 - t1;
+        stats.openMs += performance.now() - t2;
+        stats.carriers++;
+        stats.windowCarriers++;
+        if (result.failed) {
+          stats[result.failed]++;
+          reader.lose();
+          needKey = true;
+          return;
+        }
+        stats.corrected += result.corrected;
+        stats.worst = Math.max(stats.worst, result.worst);
+        stats.rescued += result.rescued;
+        for (const record of reader.push(index, result.firstRecord, result.payload)) {
+          stats.records++;
+          if (needKey && !record.key) { stats.skipped++; continue; }
+          needKey = false;
+          pending.push(record);
+        }
+      };
+
+      let nextLoad = opened.load(fragments[first], signal);
+      for (let f = first; f < fragments.length; f++) {
+        const buffer = await nextLoad;
+        if (!live()) return;
+        if (f + 1 < fragments.length) nextLoad = opened.load(fragments[f + 1], signal);
+        const samples = fragments[f].samples ?? parseFragments(buffer, track);
+        for (let s = 0; s < samples.length || queue.length || carrier.decodeQueueSize;) {
+          while (s < samples.length && carrier.decodeQueueSize < 4 && queue.length < 4) {
+            const sample = samples[s++];
+            carrier.decode(new EncodedVideoChunk({
+              type: sample.key ? 'key' : 'delta', timestamp: sample.cts * 1e6 / track.timescale,
+              duration: sample.duration * 1e6 / track.timescale, data: new Uint8Array(buffer, sample.offset, sample.size),
+            }));
+          }
+          while (queue.length) {
+            feed();
+            while (pending.length >= RECORDS_AHEAD) {
+              await sleep();
+              if (!live()) return;
+              feed();
+            }
+            await process(queue.shift());
+            if (!live()) return;
+          }
+          feed();
+          if (s >= samples.length) break; // the rest of this fragment's frames come out with the next one
+          if (!queue.length) await sleep();
+          if (!live()) return;
+        }
+      }
+      // The decoder holds the last frames back for reordering until flushed.
+      await carrier.flush();
+      while (queue.length) {
+        await process(queue.shift());
+        if (!live()) return;
+      }
+      while (pending.length) {
+        feed();
+        await sleep();
+        if (!live()) return;
+      }
+      await hidden.flush();
+      if (live()) self.postMessage({ type: 'done' });
+    } catch (error) {
+      if (live() && !signal.aborted) fail(error);
+    }
+  }
+
+  return {
+    run,
+    feed,
+    stop() {
+      session++;
+      abort?.abort();
+      clearInterval(report);
+      for (const decoder of [carrier, hidden]) if (decoder && decoder.state !== 'closed') decoder.close();
+    },
+  };
 }

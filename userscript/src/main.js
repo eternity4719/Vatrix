@@ -1,5 +1,5 @@
 /** Browser integration only. The renderer and desktop defaults are injected by the build. */
-export function installUserscript({ createRestorer, scanIntro, decodeQr, createIntroReader, audio, defaults, validateSettings, querySettings, descriptionSettings, videoPageKey, shortsWatchUrl = () => null, pageSettings, rememberPageSettings, forgetPageSettings, storage, menu, iconUrl, site, scriptVersion = 'unknown' }) {
+export function installUserscript({ createRestorer, strong = null, scanIntro, decodeQr, createIntroReader, audio, defaults, validateSettings, querySettings, descriptionSettings, videoPageKey, shortsWatchUrl = () => null, pageSettings, rememberPageSettings, forgetPageSettings, storage, menu, iconUrl, site, scriptVersion = 'unknown' }) {
   // YouTube requires Trusted Types for innerHTML; the panel markup is a constant of ours.
   let policy = null;
   try { policy = globalThis.trustedTypes?.createPolicy?.('vatrix', { createHTML: (markup) => markup }) ?? null; }
@@ -78,6 +78,8 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
 
   function mount(video, toolbar) {
     const mountedPageKey = pageKey;
+    /** This page's high-strength parameters from its description, or null. */
+    const strongInfo = () => (strong && site.id === 'bilibili' ? strong.meta(site.description?.() ?? '') : null);
     const area = video.closest(site.area);
     const wrapper = video.parentElement;
     const listeners = new AbortController();
@@ -421,7 +423,8 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
     /** Keeps the audio restorer in line with `enabled`, the block length and the mirror. */
     function syncAudio() {
       // An ad plays in the same element with its own, unscrambled sound.
-      const wanted = !dead && enabled && !site.suspended() && (settings.audioMs > 0 || settings.audioMirror) && Boolean(audio);
+      const wanted = !dead && enabled && !site.suspended() && (settings.audioMs > 0 || settings.audioMirror) && Boolean(audio)
+        && !strongInfo(); // the high-strength prototype leaves the sound alone
       const source = video.currentSrc || video.src || '';
       if (audioRestorer && (audioRestorer.blockMs !== settings.audioMs || audioRestorer.mirror !== settings.audioMirror
         || audioSource !== source)) {
@@ -541,10 +544,15 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
         gl ??= canvas.getContext('webgl2', { alpha: false, antialias: false, premultipliedAlpha: false });
         if (!gl || gl.isContextLost()) throw new Error('WebGL2 暂不可用');
         const maximum = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
-        if (settings.width > maximum || settings.height > maximum) throw new Error('原始尺寸超过 GPU 画布上限');
-        canvas.width = settings.width;
-        canvas.height = settings.height;
-        restorer = createRestorer(gl, settings);
+        // A high-strength video draws its hidden picture instead of reordering tiles.
+        const strongMeta = strongInfo();
+        const size = strongMeta ?? settings;
+        if (size.width > maximum || size.height > maximum) throw new Error('原始尺寸超过 GPU 画布上限');
+        canvas.width = size.width;
+        canvas.height = size.height;
+        restorer = strongMeta
+          ? strong.create(gl, { video, meta: strongMeta, seed: strongMeta.seed ?? settings.seed, report: message })
+          : createRestorer(gl, settings);
         syncBox();
         message('等待视频帧…');
         render();
@@ -714,6 +722,11 @@ export function installUserscript({ createRestorer, scanIntro, decodeQr, createI
     // Bind QR actions before starting optional media components. A synchronous
     // audio initialization failure must not leave a visible but inert QR button.
     initializeIntroReader();
+    // A high-strength video says so in its description and has no intro QR.
+    if (strongInfo()) {
+      enabled = true;
+      updateToggle();
+    }
     if (enabled) startRenderer();
     else syncAudio();
 

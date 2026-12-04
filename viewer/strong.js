@@ -352,6 +352,14 @@ const ERASURE_STEPS = [16, 24, 32, 40, 48];
  * that only decoded with their least confident bytes marked as erasures.
  */
 export async function openCarrier(key, index, coded, confidence = null) {
+  const corrected = correctCarrier(coded, confidence);
+  if (corrected.failed) return corrected;
+  const opened = await decryptCarrier(key, index, corrected.cipher);
+  return { ...corrected, ...opened, cipher: undefined };
+}
+
+/** The RS half of openCarrier: { cipher, corrected, worst, rescued } or { failed: 'rs' }. */
+export function correctCarrier(coded, confidence = null) {
   const words = deinterleave(coded);
   const sure = confidence && deinterleave(confidence, Float32Array);
   const cipher = new Uint8Array(CIPHER_BYTES);
@@ -372,15 +380,24 @@ export async function openCarrier(key, index, coded, confidence = null) {
     worst = Math.max(worst, fixed);
     cipher.set(word.subarray(0, RS_K), w * RS_K);
   }
+  return { cipher, corrected, worst, rescued };
+}
+
+/**
+ * The AES half of openCarrier: { firstRecord, payload } or { failed: 'auth' }.
+ * The frame index is part of the nonce and of the plaintext, so a wrong index
+ * fails here just like a wrong seed.
+ */
+export async function decryptCarrier(key, index, cipher) {
   let plain;
   try {
     plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce(index) }, key, cipher));
   } catch {
-    return { failed: 'auth', corrected };
+    return { failed: 'auth' };
   }
   const view = new DataView(plain.buffer);
-  if (view.getUint32(0, true) !== index) return { failed: 'auth', corrected };
-  return { firstRecord: view.getUint32(4, true), payload: plain.subarray(HEADER), corrected, worst, rescued };
+  if (view.getUint32(0, true) !== index) return { failed: 'auth' };
+  return { firstRecord: view.getUint32(4, true), payload: plain.subarray(HEADER) };
 }
 
 // ---------------------------------------------------------- record stream

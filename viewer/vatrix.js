@@ -866,3 +866,66 @@ export function createRestorer(gl, params) {
     },
   };
 }
+
+const BLIT_SHADER = `#version 300 es
+precision highp float;
+uniform sampler2D uFrame;
+in vec2 vUv;
+out vec4 outColor;
+void main() {
+  outColor = vec4(texture(uFrame, vUv).rgb, 1.0);
+}`;
+
+/**
+ * Draws any TexImageSource (a VideoFrame, a video element) over the whole
+ * viewport, as is. The high-strength mode's hidden video goes on the same
+ * canvas the restorer otherwise draws on.
+ */
+export function createFrameBlitter(gl) {
+  const program = gl.createProgram();
+  if (!program) throw new Error('WebGL program allocation failed');
+  const shaders = [compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER), compile(gl, gl.FRAGMENT_SHADER, BLIT_SHADER)];
+  for (const shader of shaders) gl.attachShader(program, shader);
+  gl.linkProgram(program);
+  for (const shader of shaders) {
+    gl.detachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const message = gl.getProgramInfoLog(program);
+    gl.deleteProgram(program);
+    throw new Error(message);
+  }
+  const texture = gl.createTexture();
+  gl.useProgram(program);
+  gl.uniform1i(gl.getUniformLocation(program, 'uFrame'), 0);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return {
+    /** Uploads and draws `source`; without one, redraws the last upload (or black). */
+    draw(source) {
+      gl.useProgram(program);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      if (source) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      else if (!this.loaded) {
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        return;
+      }
+      this.loaded = true;
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    loaded: false,
+    destroy() {
+      gl.deleteTexture(texture);
+      if (gl.getParameter(gl.CURRENT_PROGRAM) === program) gl.useProgram(null);
+      gl.deleteProgram(program);
+    },
+  };
+}
