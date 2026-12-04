@@ -22,7 +22,10 @@ use vatrix_core::seed_from_text;
 
 #[path = "common/audio.rs"]
 mod common;
-use common::{CHANNELS, Fft, RATE, join, read, split, splitmix64, write};
+#[path = "common/rng.rs"]
+mod rng;
+use common::{CHANNELS, Fft, RATE, join, read, split, write};
+use rng::splitmix64;
 
 const LOW_HZ: f64 = 300.0;
 const HIGH_HZ: f64 = 20_000.0;

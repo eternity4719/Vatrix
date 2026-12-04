@@ -28,7 +28,10 @@ use vatrix_core::{SpectrumMirror, seed_from_text, seeded_permutation};
 
 #[path = "common/audio.rs"]
 mod common;
-use common::{CHANNELS, Fft, RATE, join, read, split, splitmix64, write};
+#[path = "common/rng.rs"]
+mod rng;
+use common::{CHANNELS, Fft, RATE, join, read, split, write};
+use rng::splitmix64;
 
 /// The shipped band, 164 Hz–10.17 kHz, in bins of the 8192-point grid.
 const LOW: usize = 28;

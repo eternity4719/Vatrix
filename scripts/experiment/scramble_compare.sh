@@ -60,18 +60,7 @@ metric() { # <restored> → "vmaf,psnr"
   rm -f "$log"
 }
 
-platform() { # <upload> <kbps> <out>
-  local dims w h vf=null rate=$2
-  dims=$("$FFPROBE" -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$1")
-  w=${dims%,*}; h=${dims#*,}
-  if [ "$MODE" = native ]; then
-    rate=$(( $2 * w * h / (1920 * 1080) ))
-  elif [ "$w" -gt 1920 ] || [ "$h" -gt 1080 ]; then
-    vf="scale=w=1920:h=1080:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic"
-  fi
-  "$FFMPEG" -v error -y -i "$1" -vf "$vf" -c:v libx264 -preset medium -b:v "${rate}k" \
-    -maxrate "$(( rate * 3 / 2 ))k" -bufsize "$(( rate * 2 ))k" -pix_fmt yuv420p "$3" </dev/null
-}
+source "$HERE/platform_video.sh"
 
 size() { "$FFPROBE" -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$1"; }
 
@@ -89,7 +78,7 @@ while read -r name sw sh tile margin fill rotate; do
   prepare="scale=$sw:$sh:flags=bicubic,pad=$ww:$wh:0:0,fillborders=right=$((ww - sw)):bottom=$((wh - sh)):mode=smear"
   "$FFMPEG" -v error -i "$src" -vf "$prepare" -f rawvideo -pix_fmt yuv420p - </dev/null \
     | "$FILTER" scramble "$ww" "$wh" "$tile" "$margin" "$fill" "$rotate" "$SEED" \
-    | "$FFMPEG" -v error -y -f rawvideo -pix_fmt yuv420p -s "${uw}x$uh" -r 30 -i - -c:v libx264 -preset medium -crf 16 upload.mp4
+    | upload_encode "$uw" "$uh" upload.mp4
   upload_mb=$(awk "BEGIN{printf \"%.1f\", $(stat -c %s upload.mp4)/1048576}")
   for kbps in $RATES; do
     platform upload.mp4 "$kbps" platform.mp4

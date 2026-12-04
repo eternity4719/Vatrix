@@ -1,18 +1,10 @@
 //! Shared by the audio experiments (`audio_variants`, `audio_modem`): raw
-//! interleaved stereo f32le at 48 kHz, a radix-2 FFT and splitmix64.
+//! interleaved stereo f32le at 48 kHz and a radix-2 FFT.
 
 use std::f64::consts::PI;
 
 pub const RATE: f64 = 48_000.0;
 pub const CHANNELS: usize = 2;
-
-pub fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
 
 /// Radix-2 complex FFT; `inverse` without the 1/N.
 pub struct Fft {
