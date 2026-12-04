@@ -58,7 +58,7 @@ for (const path of ['../viewer/vatrix.js', 'src/settings.js', 'src/sites.js', 's
 }
 // The high-strength decoder runs as a classic worker started from a blob: its modules, inlined as a string.
 const workerParts = [];
-for (const path of ['../viewer/vatrix.js', '../viewer/fmp4.js', '../viewer/strong.js', '../viewer/strong-worker.js']) {
+for (const path of ['../viewer/fmp4.js', '../viewer/strong.js', '../viewer/strong-worker.js']) {
   workerParts.push(await plain(path, { relativeImports: true }));
 }
 const workerSource = `'use strict';\n${workerParts.join('\n')}`;

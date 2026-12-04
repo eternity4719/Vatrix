@@ -17,7 +17,6 @@
 // [u32 length][u8 flags: 1 = keyframe, 2 = audio][u32 index][data]:
 // an H.264 access unit (Annex B) indexed by frame, or a 20 ms Opus packet
 // (48 kHz stereo) indexed by packet.
-import { seedFromText } from './vatrix.js';
 
 export const WIDTH = 1920;
 export const HEIGHT = 1080;
@@ -307,19 +306,13 @@ export function readCarrier(planes) {
 
 // ------------------------------------------------------------------ crypto
 
-function seedBytes(seedText) {
-  let seed = seedFromText(String(seedText));
-  const bytes = new Uint8Array(8);
-  for (let i = 0; i < 8; i++) {
-    bytes[i] = Number(seed & 0xffn);
-    seed >>= 8n;
-  }
-  return bytes;
-}
-
-/** AES-256-GCM key from the seed: PBKDF2-SHA-256 over its 64-bit value, salted per video. */
+/**
+ * AES-256-GCM key from the seed: PBKDF2-SHA-256 over the seed text itself
+ * (UTF-8, as typed), salted per video. Not over the 64-bit value the tile
+ * mode hashes it to, so a long seed is as strong as it looks.
+ */
 export async function deriveKey(seedText, salt) {
-  const base = await crypto.subtle.importKey('raw', seedBytes(seedText), 'PBKDF2', false, ['deriveKey']);
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(seedText)), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
     base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
