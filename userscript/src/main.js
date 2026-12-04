@@ -61,6 +61,13 @@ export function installUserscript({ createRestorer, strong = null, scanIntro, de
     try { storage.set(STRONG_PAGES_KEY, { ...storage.get(STRONG_PAGES_KEY, {}), [pageKey]: meta }); }
     catch { /* As with the tile memory: this session still works. */ }
   }
+  function forgetStrong() {
+    if (!pageKey) return;
+    try {
+      const { [pageKey]: _, ...rest } = storage.get(STRONG_PAGES_KEY, {});
+      storage.set(STRONG_PAGES_KEY, rest);
+    } catch { /* As above. */ }
+  }
   function forgetPage() {
     if (!pageKey) return;
     try {
@@ -716,6 +723,9 @@ export function installUserscript({ createRestorer, strong = null, scanIntro, de
       }
     });
     on(shadow.getElementById('reset'), 'click', () => {
+      // "Default" forgets this video's high-strength parameters too; reading the intro again brings them back.
+      strongIntro = null;
+      forgetStrong();
       settings = validateSettings({}, defaults);
       fill();
       apply();

@@ -8,12 +8,14 @@
 // decoded frames are out with the page, up to RECORDS_AHEAD compressed ones
 // wait here. A seek restarts at the fragment holding the new time.
 //
-// Messages in:  start { source, meta, seed, from } · seek { time } · clock { time } · consumed { count } · stop
+// Messages in:  start { source, meta, seed, from, generation } · seek { time, generation } · clock { time } · consumed { count } · stop
+//   generation is the page's seek counter, echoed on every frame and packet
+//   so the page can drop what was already on its way when it seeked.
 //   clock is the page's playhead: picture that fell behind it is dropped
 //   undecoded (on to the next keyframe), so a page that draws nothing (a
 //   background tab) still gets its sound on time.
 //   source is { kind: 'file', url } or { kind: 'dash', urls, init: 'a-b', index: 'c-d', referrer }
-// Messages out: loaded · frame { frame, index, ahead } · audio { index, data } · stats · done · error
+// Messages out: loaded · frame { frame, index, ahead, generation } · audio { index, data, generation } · stats · done · error
 import { parseFragments, parseInit, parseSidx, scanFragments } from './fmp4.js';
 import { HEIGHT, RS_K, RS_N, RecordReader, WIDTH, correctCarrier, decryptCarrier, deriveKey, readCarrier } from './strong.js';
 
@@ -36,9 +38,9 @@ self.onmessage = ({ data }) => {
   if (data.type === 'start') {
     player?.stop();
     player = createPlayer(data);
-    player.run(data.from ?? 0);
+    player.run(data.from ?? 0, data.generation ?? 0);
   } else if (data.type === 'seek') {
-    player?.run(data.time);
+    player?.run(data.time, data.generation ?? 0);
   } else if (data.type === 'clock') {
     player?.clock(data.time);
   } else if (data.type === 'consumed') {
@@ -146,6 +148,7 @@ function createPlayer({ source, meta, seed }) {
   let pending = [];
   let minIndex = 0;
   let shift = null;
+  let generation = 0;
   const keyPromise = deriveKey(seed, Uint8Array.from(meta.salt.match(/../g), (h) => parseInt(h, 16)));
   const report = setInterval(() => {
     const now = performance.now();
@@ -188,7 +191,7 @@ function createPlayer({ source, meta, seed }) {
         if (index < minIndex) { frame.close(); poke(); return; } // decoded only as a reference for later frames
         inFlight++;
         stats.hidden++;
-        self.postMessage({ type: 'frame', frame, index, ahead: pending.length }, [frame]);
+        self.postMessage({ type: 'frame', frame, index, ahead: pending.length, generation }, [frame]);
         poke();
       },
       error: (e) => fail(`隐藏视频解码出错：${e.message}`),
@@ -203,12 +206,15 @@ function createPlayer({ source, meta, seed }) {
     carrier.configure({ codec: track.codec, description: track.description });
   }
 
-  async function run(time) {
+  async function run(time, seekGeneration) {
     const my = ++session;
     abort?.abort();
     abort = new AbortController();
     const signal = abort.signal;
+    // Every await below may come back after a newer run took over; it must
+    // then touch nothing shared (pending, stats, the decoders).
     const live = () => my === session;
+    generation = seekGeneration;
     pending = [];
     playhead = null;
     toKey = false;
@@ -223,7 +229,9 @@ function createPlayer({ source, meta, seed }) {
       resetDecoders(track, queue);
       const reader = new RecordReader();
       let needKey = true;
-      let first = fragments.findLastIndex((f) => f.time <= time + 1e-6);
+      // Records never come before their own carrier (pipeline::strong::pack_paced), but the
+      // keyframe a frame needs is up to a second earlier: start that far back.
+      let first = fragments.findLastIndex((f) => f.time <= time - 1 + 1e-6);
       if (first < 0) first = 0;
 
       const process = async (frame) => {
@@ -236,6 +244,7 @@ function createPlayer({ source, meta, seed }) {
         const t0 = performance.now();
         let planes;
         try { planes = await planesOf(frame); } finally { frame.close(); }
+        if (!live()) return;
         const t1 = performance.now();
         const { coded, confidence } = readCarrier(planes);
         const t2 = performance.now();
@@ -243,11 +252,15 @@ function createPlayer({ source, meta, seed }) {
         let result = fixed;
         let index = raw + (shift ?? 0);
         if (!fixed.failed) {
-          for (const candidate of shift === null ? SHIFTS : [shift]) {
+          // The known offset first; if that stops working (a frame the platform
+          // dropped or doubled), look around it again.
+          const candidates = shift === null ? SHIFTS : [shift, ...SHIFTS.filter((s) => s !== 0).map((s) => shift + s)];
+          for (const candidate of candidates) {
             index = raw + candidate;
             result = { ...fixed, ...(await decryptCarrier(key, index, fixed.cipher)) };
             if (!result.failed) { shift = candidate; break; }
           }
+          if (!live()) return;
         }
         stats.copyMs += t1 - t0;
         stats.readMs += t2 - t1;
@@ -272,7 +285,7 @@ function createPlayer({ source, meta, seed }) {
           if (record.audio) {
             // Small and independently decodable: straight to the page, which keeps its own few seconds.
             stats.audio++;
-            self.postMessage({ type: 'audio', index: record.index, data: record.data }, [record.data.buffer]);
+            self.postMessage({ type: 'audio', index: record.index, data: record.data, generation }, [record.data.buffer]);
             continue;
           }
           stats.records++;
@@ -327,6 +340,9 @@ function createPlayer({ source, meta, seed }) {
       if (live()) self.postMessage({ type: 'done' });
     } catch (error) {
       if (live() && !signal.aborted) fail(error);
+    } finally {
+      // A run cut short by a seek or stop still holds decoded carrier frames.
+      for (const frame of queue.splice(0)) frame.close();
     }
   }
 

@@ -105,7 +105,10 @@ function createStrongAudio(video, intro, signal, report) {
         report('高强度：浏览器还没允许出声，点一下页面就有声音了。', true);
       }
     });
-    anchor = context.currentTime + 0.05 - now() / video.playbackRate;
+    // No head start: the packet playing right now starts part-way in (schedule
+    // offsets into it), so the heard position equals the video's at any rate
+    // and the drift check below measures drift alone.
+    anchor = context.currentTime - now() / video.playbackRate;
     for (const index of [...decoded.keys()].sort((a, b) => a - b)) schedule(index);
   }
   const on = (name, handler) => video.addEventListener(name, handler, { signal });
@@ -215,10 +218,20 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
     for (const item of queue.splice(0)) release(item.frame);
     flush();
   };
+  // Counts seeks; the worker echoes it, so frames and packets that were already
+  // on their way when the user seeked are recognised and let go.
+  let generation = 0;
 
   worker.onmessage = ({ data }) => {
     if (destroyed) {
       data.frame?.close();
+      return;
+    }
+    if ((data.type === 'frame' || data.type === 'audio') && data.generation !== generation) {
+      if (data.frame) {
+        release(data.frame); // still counted by the worker
+        flush();
+      }
       return;
     }
     if (data.type === 'frame') {
@@ -256,16 +269,17 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
   }, { signal: listeners.signal });
   // A seek restarts the worker at the new time; frames it already sent are stale.
   video.addEventListener('seeking', () => {
+    generation++;
     clearQueue();
     sound?.clear();
-    worker.postMessage({ type: 'seek', time: video.currentTime });
+    worker.postMessage({ type: 'seek', time: video.currentTime, generation });
   }, { signal: listeners.signal });
 
   report('高强度 · 正在获取 1080P 画面…');
   locate(location.href).then(({ quality: id, source }) => {
     if (destroyed) return;
     quality = { 112: '1080P 高码率', 80: '1080P' }[id] ?? `画质 ${id}`;
-    worker.postMessage({ type: 'start', source, meta, seed, from: video.currentTime });
+    worker.postMessage({ type: 'start', source, meta, seed, from: video.currentTime, generation });
   }).catch((error) => { if (!destroyed) report(error.message ?? String(error), true); });
 
   return {

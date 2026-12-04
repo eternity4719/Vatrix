@@ -89,6 +89,22 @@ test('seal and open a carrier, and reject the wrong seed', async () => {
   assert.equal(wrong.failed, 'auth');
 });
 
+test('filler records are skipped', () => {
+  const units = [
+    { index: 0, key: true, data: Uint8Array.of(1, 2, 3) },
+    { index: 0, filler: true, data: new Uint8Array(PAYLOAD_BYTES) },
+    { index: 1, key: false, audio: true, data: Uint8Array.of(4) },
+  ];
+  const { stream, starts } = packRecords(units);
+  const reader = new RecordReader();
+  const got = [];
+  for (let i = 0; i * PAYLOAD_BYTES < stream.length; i++) {
+    const { payload, firstRecord } = carrierSlice(stream, starts, i);
+    got.push(...reader.push(i, firstRecord, payload));
+  }
+  assert.deepEqual(got.map((r) => [r.index, r.audio]), [[0, false], [1, true]]);
+});
+
 test('records survive the carrier split and resync after a lost carrier', () => {
   const units = Array.from({ length: 40 }, (_, index) => ({
     index, key: index % 10 === 0, audio: index % 3 === 1, data: Uint8Array.from({ length: 3000 + index * 211 }, (_, i) => (i + index) & 255),

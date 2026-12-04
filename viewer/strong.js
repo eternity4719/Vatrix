@@ -14,7 +14,7 @@
 // interleaved across the frame, so one damaged area spreads over many of them.
 // Payload is a slice of one continuous stream of records, in time order: one
 // per hidden video frame and one per audio packet,
-// [u32 length][u8 flags: 1 = keyframe, 2 = audio][u32 index][data]:
+// [u32 length][u8 flags: 1 = keyframe, 2 = audio, 4 = filler][u32 index][data]:
 // an H.264 access unit (Annex B) indexed by frame, or a 20 ms Opus packet
 // (48 kHz stereo) indexed by packet.
 
@@ -40,6 +40,8 @@ export const NO_RECORD = 0xffffffff;
 /** Audio packets: 20 ms of 48 kHz Opus each. */
 export const AUDIO_PACKET_MS = 20;
 const RECORD_HEADER = 9;
+/** Record flag of filler (pipeline::strong::pack_paced): skipped. */
+const FILLER = 4;
 const PBKDF2_ITERATIONS = 200_000;
 
 const LUMA = [16, 89, 162, 235];
@@ -410,7 +412,7 @@ export function packRecords(units) {
   for (const unit of units) {
     starts.push(at);
     view.setUint32(at, unit.data.length, true);
-    stream[at + 4] = (unit.key ? 1 : 0) | (unit.audio ? 2 : 0);
+    stream[at + 4] = (unit.key ? 1 : 0) | (unit.audio ? 2 : 0) | (unit.filler ? FILLER : 0);
     view.setUint32(at + 5, unit.index, true);
     stream.set(unit.data, at + RECORD_HEADER);
     at += RECORD_HEADER + unit.data.length;
@@ -468,6 +470,8 @@ export class RecordReader {
       const length = view.getUint32(at, true);
       if (length === 0) { at = joined.length; break; } // filler after the stream's end
       if (at + RECORD_HEADER + length > joined.length) break;
+      // Filler: room the encoder left so no record arrives before its time.
+      if (joined[at + 4] & FILLER) { at += RECORD_HEADER + length; continue; }
       records.push({
         key: (joined[at + 4] & 1) !== 0,
         audio: (joined[at + 4] & 2) !== 0,

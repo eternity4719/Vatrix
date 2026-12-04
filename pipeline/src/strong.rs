@@ -14,6 +14,7 @@
 //! of one stream of records in time order, one per hidden video frame and one
 //! per 20 ms Opus packet: `[u32 length][u8 flags: 1 key, 2 audio][u32 index][data]`.
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use aes_gcm::aead::{Aead, KeyInit};
@@ -202,23 +203,67 @@ pub fn seal_carrier(key: &Aes256Gcm, index: u32, first_record: u32, payload: &[u
 // ---------------------------------------------------------- record stream
 
 /// One record: a hidden video frame (H.264 access unit, Annex B) or an Opus packet.
-pub struct Unit {
+pub struct Unit<'a> {
     pub index: u32,
     pub key: bool,
     pub audio: bool,
-    pub data: Vec<u8>,
+    /// Borrowed from the encoder's output where it can be: a long video's
+    /// stream is gigabytes, and copying every access unit doubled the peak.
+    pub data: Cow<'a, [u8]>,
+}
+
+impl Unit<'_> {
+    /// When the record is due in the hidden stream, in seconds.
+    fn time(&self, fps: u32) -> f64 {
+        if self.audio {
+            f64::from(self.index) * f64::from(AUDIO_PACKET_MS) / 1000.0
+        } else {
+            f64::from(self.index) / f64::from(fps)
+        }
+    }
+}
+
+/// Flag of a filler record: room nothing is due for yet, skipped by readers.
+const FILLER: u8 = 4;
+
+/// [`pack_records`] with the records kept in step with the carrier: none
+/// starts in a carrier frame earlier than its own time (a filler record takes
+/// the room up to there), so a player seeking to any time finds the data for
+/// it at that time's carrier or later. Late is fine (a keyframe burst): the
+/// player reads ahead. `units` in time order.
+pub fn pack_paced(units: &[Unit<'_>], fps: u32) -> (Vec<u8>, Vec<usize>) {
+    let mut stream = Vec::with_capacity(units.iter().map(|u| RECORD_HEADER + u.data.len()).sum());
+    let mut starts = Vec::with_capacity(units.len());
+    for unit in units {
+        let earliest = (unit.time(fps) * f64::from(fps)).floor() as usize * PAYLOAD_BYTES;
+        if stream.len() < earliest {
+            let mut gap = earliest - stream.len();
+            if gap < RECORD_HEADER {
+                gap += PAYLOAD_BYTES; // a filler needs room for its own header
+            }
+            starts.push(stream.len());
+            push_record(&mut stream, FILLER, 0, &vec![0u8; gap - RECORD_HEADER]);
+        }
+        starts.push(stream.len());
+        push_record(&mut stream, u8::from(unit.key) | (u8::from(unit.audio) << 1), unit.index, &unit.data);
+    }
+    (stream, starts)
+}
+
+fn push_record(stream: &mut Vec<u8>, flags: u8, index: u32, data: &[u8]) {
+    stream.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    stream.push(flags);
+    stream.extend_from_slice(&index.to_le_bytes());
+    stream.extend_from_slice(data);
 }
 
 /// Records → one byte stream, plus where each record starts in it.
-pub fn pack_records(units: &[Unit]) -> (Vec<u8>, Vec<usize>) {
+pub fn pack_records(units: &[Unit<'_>]) -> (Vec<u8>, Vec<usize>) {
     let mut stream = Vec::with_capacity(units.iter().map(|u| RECORD_HEADER + u.data.len()).sum());
     let mut starts = Vec::with_capacity(units.len());
     for unit in units {
         starts.push(stream.len());
-        stream.extend_from_slice(&(unit.data.len() as u32).to_le_bytes());
-        stream.push(u8::from(unit.key) | (u8::from(unit.audio) << 1));
-        stream.extend_from_slice(&unit.index.to_le_bytes());
-        stream.extend_from_slice(&unit.data);
+        push_record(&mut stream, u8::from(unit.key) | (u8::from(unit.audio) << 1), unit.index, &unit.data);
     }
     (stream, starts)
 }
@@ -260,6 +305,9 @@ pub const FPS: u32 = 30;
 /// Hidden picture rate by default: the carrier carries ~2.88 Mbps, sound and
 /// the records' headers take a little of it.
 pub const DEFAULT_VIDEO_KBPS: u32 = 2500;
+/// What the hidden picture may ask for: the carrier holds ~2880 kbps, the
+/// sound (64k), record headers and the pacing need the rest.
+pub const VIDEO_KBPS: std::ops::RangeInclusive<u32> = 300..=2700;
 const AUDIO_KBPS: u32 = 64;
 
 #[derive(Debug, serde::Deserialize)]
@@ -345,7 +393,7 @@ fn run_ffmpeg(tools: &Tools, args: &[&str], control: &JobControl, what: &str) ->
 
 /// Access units of an Annex B H.264 stream written with an AUD before each,
 /// plus the codec string from its SPS.
-fn split_access_units(h264: &[u8]) -> Result<(Vec<Unit>, String), String> {
+fn split_access_units(h264: &[u8]) -> Result<(Vec<Unit<'_>>, String), String> {
     let mut nals = Vec::new(); // (start incl. start code, nal type)
     let mut i = 0;
     while i + 3 < h264.len() {
@@ -370,7 +418,7 @@ fn split_access_units(h264: &[u8]) -> Result<(Vec<Unit>, String), String> {
         let end = nals[n + 1..].iter().position(|x| x.1 == 9).map_or(nals.len(), |p| n + 1 + p);
         let stop = nals.get(end).map_or(h264.len(), |x| x.0);
         let key = nals[n..end].iter().any(|x| x.1 == 5);
-        units.push(Unit { index: units.len() as u32, key, audio: false, data: h264[begin..stop].to_vec() });
+        units.push(Unit { index: units.len() as u32, key, audio: false, data: Cow::Borrowed(&h264[begin..stop]) });
     }
     if !units.first().is_some_and(|u| u.key) {
         return Err("隐藏视频没有从关键帧开始".into());
@@ -386,7 +434,7 @@ fn codec_bytes(codec: &str) -> Result<[u8; 3], String> {
 }
 
 /// Opus packets of an Ogg file, headers (the first two packets) left out.
-fn opus_packets(ogg: &[u8]) -> Result<Vec<Unit>, String> {
+fn opus_packets(ogg: &[u8]) -> Result<Vec<Unit<'static>>, String> {
     let mut packets = Vec::new();
     let mut partial = Vec::new();
     let mut at = 0;
@@ -410,7 +458,7 @@ fn opus_packets(ogg: &[u8]) -> Result<Vec<Unit>, String> {
         .into_iter()
         .skip(2)
         .enumerate()
-        .map(|(index, data)| Unit { index: index as u32, key: true, audio: true, data })
+        .map(|(index, data)| Unit { index: index as u32, key: true, audio: true, data: Cow::Owned(data) })
         .collect())
 }
 
@@ -433,14 +481,24 @@ pub fn encode(
     if params.seed_in_intro && !seed_fits_intro(&params.seed) {
         return Err("只有 40 位以内的纯数字 seed 能写进片头；换成随机 seed，或者不写进片头".into());
     }
+    if !VIDEO_KBPS.contains(&params.video_kbps) {
+        return Err(format!(
+            "隐藏视频码率要在 {}–{} kbps 之间：载体一共只装约 2880 kbps，还要留给声音和纠错",
+            VIDEO_KBPS.start(),
+            VIDEO_KBPS.end()
+        ));
+    }
     let info = probe(tools, &params.input)?;
-    let rate = params.video_kbps.max(100);
+    let rate = params.video_kbps;
     progress(Progress { done: 0, total: 0 });
 
     let hidden = TempFile::new("h264")?;
     let hidden_path = hidden.path().to_string_lossy().into_owned();
+    // fps with start_time=0 and the sound's first_pts=0 below: both start at
+    // the source's time 0, so a stream that starts late or has gaps stays in
+    // sync, as in the normal mode.
     let filter = format!(
-        "scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:flags=lanczos,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,fps={FPS},format=yuv420p"
+        "scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:flags=lanczos,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,fps={FPS}:start_time=0,format=yuv420p"
     );
     let (b, maxrate, keyint) = (format!("{rate}k"), format!("{}k", rate * 11 / 10), FPS.to_string());
     run_ffmpeg(tools, &[
@@ -449,7 +507,8 @@ pub fn encode(
         "-bf", "0", "-g", &keyint, "-keyint_min", &keyint, "-sc_threshold", "0", "-x264-params", "aud=1",
         "-f", "h264", &hidden_path,
     ], control, "压缩隐藏视频")?;
-    let (mut units, codec) = split_access_units(&std::fs::read(hidden.path()).map_err(|e| e.to_string())?)?;
+    let h264 = std::fs::read(hidden.path()).map_err(|e| e.to_string())?;
+    let (mut units, codec) = split_access_units(&h264)?;
     let frames = units.len();
 
     let audio = info.has_audio && params.audio_in_stream;
@@ -459,16 +518,18 @@ pub fn encode(
         let ogg_path = ogg.path().to_string_lossy().into_owned();
         let (kbps, packet) = (format!("{AUDIO_KBPS}k"), AUDIO_PACKET_MS.to_string());
         run_ffmpeg(tools, &[
-            "-i", &params.input, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", &kbps,
+            "-i", &params.input, "-vn", "-af", "aresample=async=1:first_pts=0", "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", &kbps,
             "-frame_duration", &packet, "-application", "audio", "-f", "ogg", &ogg_path,
         ], control, "压缩声音")?;
         units.extend(opus_packets(&std::fs::read(ogg.path()).map_err(|e| e.to_string())?)?);
         // Time order, sound first at equal times so it is never behind the picture.
-        let time = |u: &Unit| if u.audio { f64::from(u.index) * f64::from(AUDIO_PACKET_MS) / 1000.0 } else { f64::from(u.index) / f64::from(FPS) };
-        units.sort_by(|a, b| time(a).total_cmp(&time(b)).then(b.audio.cmp(&a.audio)));
+        units.sort_by(|a, b| a.time(FPS).total_cmp(&b.time(FPS)).then(b.audio.cmp(&a.audio)));
     }
-    let (stream, starts) = pack_records(&units);
+    // Real data only; the pacing filler in the stream is not part of the video's rate.
+    let data_bytes: usize = units.iter().map(|u| RECORD_HEADER + u.data.len()).sum();
+    let (stream, starts) = pack_paced(&units, FPS);
     drop(units);
+    drop(h264);
     let carriers = stream.len().div_ceil(PAYLOAD_BYTES).max(frames);
 
     let mut salt = [0u8; SALT_BYTES];
@@ -504,12 +565,12 @@ pub fn encode(
     let mut encoder = command(tools.ffmpeg());
     encoder.args(["-v", "error", "-nostats", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &size, "-r", &FPS.to_string(), "-i", "-"]);
     match &audio_input {
-        Some(path) => encoder.args(["-i", path.as_str()]),
-        // Silence: without the script there is nothing to hear.
-        None => encoder.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]),
+        // Shorter than the carrier when the stream ran late: the picture decides the length.
+        Some(path) => encoder.args(["-i", path.as_str(), "-map", "0:v", "-map", "1:a"]),
+        // Silence, endless: cut at the end of the picture. Without the script there is nothing to hear.
+        None => encoder.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v", "-map", "1:a", "-shortest"]),
     };
     let mut encoder = encoder
-        .args(["-map", "0:v", "-map", "1:a", "-shortest"])
         .args(["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4"])
         .arg(part.path())
         .stdin(Stdio::piped())
@@ -554,7 +615,7 @@ pub fn encode(
         audio_mirror,
         frames,
         carriers,
-        hidden_kbps: (stream.len() as f64 * 8.0 / (frames as f64 / f64::from(FPS)) / 1000.0).round() as u32,
+        hidden_kbps: (data_bytes as f64 * 8.0 / (frames as f64 / f64::from(FPS)) / 1000.0).round() as u32,
     })
 }
 
@@ -586,8 +647,8 @@ mod tests {
         assert_eq!(hex(&frame), "b2305ae013504f8f2fb0ab0818f89ba4f2269b29ee14302a34770a43a80cf7b1");
 
         let units = [
-            Unit { index: 0, key: true, audio: false, data: vec![0, 0, 0, 1, 9, 16, 1, 2, 3] },
-            Unit { index: 0, key: true, audio: true, data: vec![5, 6, 7] },
+            Unit { index: 0, key: true, audio: false, data: vec![0, 0, 0, 1, 9, 16, 1, 2, 3].into() },
+            Unit { index: 0, key: true, audio: true, data: vec![5, 6, 7].into() },
         ];
         assert_eq!(hex(&pack_records(&units).0), "fd3019ddb40d4b74f74684a96ca18a9bf1d06c5e66cb9ef7908063de8183ac27");
     }
@@ -595,7 +656,7 @@ mod tests {
     #[test]
     fn carrier_slices_cover_the_stream_and_point_at_record_starts() {
         let units: Vec<Unit> = (0..30)
-            .map(|index| Unit { index, key: index % 10 == 0, audio: false, data: vec![index as u8; 3000 + index as usize * 211] })
+            .map(|index| Unit { index, key: index % 10 == 0, audio: false, data: vec![index as u8; 3000 + index as usize * 211].into() })
             .collect();
         let (stream, starts) = pack_records(&units);
         let count = stream.len().div_ceil(PAYLOAD_BYTES);
@@ -609,5 +670,37 @@ mod tests {
         }
         assert_eq!(&joined[..stream.len()], &stream[..]);
         assert_eq!(carrier_slice(&stream, &starts, count + 3).1, NO_RECORD);
+    }
+
+    /// Small frames and sound packets, far below the carrier's rate: pacing
+    /// must hold every record back to its own carrier, never earlier.
+    #[test]
+    fn paced_records_never_start_before_their_carrier() {
+        let mut units: Vec<Unit> = (0..90)
+            .map(|index| Unit { index, key: index % 30 == 0, audio: false, data: vec![1u8; 2000].into() })
+            .chain((0..150).map(|index| Unit { index, key: true, audio: true, data: vec![2u8; 160].into() }))
+            .collect();
+        units.sort_by(|a, b| a.time(FPS).total_cmp(&b.time(FPS)).then(b.audio.cmp(&a.audio)));
+        let (stream, starts) = pack_paced(&units, FPS);
+        let mut real = 0;
+        for &start in &starts {
+            let flags = stream[start + 4];
+            let index = u32::from_le_bytes(stream[start + 5..start + 9].try_into().unwrap());
+            if flags & FILLER != 0 {
+                continue;
+            }
+            let unit = Unit { index, key: false, audio: flags & 2 != 0, data: Cow::Borrowed(&[]) };
+            let due = (unit.time(FPS) * f64::from(FPS)).floor() as usize;
+            assert!(start / PAYLOAD_BYTES >= due, "record due at carrier {due} starts in carrier {}", start / PAYLOAD_BYTES);
+            real += 1;
+        }
+        assert_eq!(real, units.len());
+        // Fillers keep the stream contiguous: walking lengths from 0 visits every start.
+        let mut at = 0;
+        for &start in &starts {
+            assert_eq!(at, start);
+            at += RECORD_HEADER + u32::from_le_bytes(stream[at..at + 4].try_into().unwrap()) as usize;
+        }
+        assert_eq!(at, stream.len());
     }
 }
