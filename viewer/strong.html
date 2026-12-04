@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vatrix 高强度加密试播</title>
+<style>
+  :root { color-scheme: dark; --bg: #111418; --panel: #1b2027; --text: #e6e9ee; --muted: #9aa3ad; --accent: #4f8cff; --bad: #ff6b6b; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif; }
+  main { max-width: 1320px; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; background: var(--panel); padding: 12px; border-radius: 8px; }
+  label { display: grid; gap: 2px; color: var(--muted); font-size: 12px; }
+  input { background: #0d1014; color: var(--text); border: 1px solid #333b45; border-radius: 4px; padding: 6px 8px; min-width: 220px; }
+  input.wide { min-width: 420px; }
+  button { background: var(--accent); color: white; border: 0; border-radius: 4px; padding: 8px 16px; cursor: pointer; }
+  canvas { width: 100%; aspect-ratio: 16 / 9; background: black; border-radius: 6px; }
+  #stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
+  .stat { background: var(--panel); border-radius: 6px; padding: 6px 10px; }
+  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  #log { color: var(--muted); white-space: pre-wrap; }
+  #log.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <form id="form">
+    <label>载体视频（分片 MP4）<input class="wide" id="carrier" value="/target/experiment/strong/御剑问道/carrier-frag.mp4"></label>
+    <label>参数文件<input class="wide" id="meta" value="/target/experiment/strong/御剑问道/meta.json"></label>
+    <label>seed<input id="seed" value="飞剑渡劫"></label>
+    <label title="解出来的帧直接丢掉、不按时间播放，测整条流水线最快多快">只测速度<input id="bench" type="checkbox"></label>
+    <button>开始</button>
+  </form>
+  <canvas id="screen" width="1920" height="1080"></canvas>
+  <div id="stats"></div>
+  <div id="log">填好后点「开始」。</div>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const screen = $('screen');
+const context = screen.getContext('2d');
+const log = (text, bad = false) => { $('log').textContent = text; $('log').classList.toggle('bad', bad); };
+
+let worker = null;
+let bench = false;
+const view = { shown: 0, dropped: 0, stalls: 0, windowShown: 0, windowStart: 0, fps: 0, worker: null };
+
+function renderStats() {
+  const w = view.worker;
+  const per = (ms) => (w && w.carriers ? (ms / w.carriers).toFixed(1) : '–');
+  const items = [
+    ['播放帧率', view.fps.toFixed(1), '每秒实际画出的隐藏视频帧'],
+    ['丢帧', view.dropped, '来不及画就过时的帧'],
+    ['卡顿', view.stalls, '缓冲耗尽、停下来等的次数'],
+    ['缓冲', w ? `${((w.ahead ?? 0) / 30).toFixed(1)} 秒` : '–', `解密好、还没解码的；已解码待画 ${queue.length} 帧`],
+    ['载体处理速度', w ? `${w.fps.toFixed(1)} 帧/秒` : '–', '要 ≥ 30 才跟得上'],
+    ['取像素', `${per(w?.copyMs ?? 0)} ms`, w ? `${w.path} · ${w.format} · ${w.size}` : ''],
+    ['读方块', `${per(w?.readMs ?? 0)} ms`, '每帧'],
+    ['纠错 + 解密', `${per(w?.openMs ?? 0)} ms`, '每帧'],
+    ['纠正字节', w ? (w.corrected / Math.max(1, w.carriers)).toFixed(1) : '–', w ? `每帧平均，最坏一个码字 ${w.worst}/16` : ''],
+    ['坏帧', w ? w.rs + w.auth : '–', w ? `纠错失败 ${w.rs} · 校验失败 ${w.auth}` : ''],
+    ['载体帧', w?.carriers ?? '–', w ? `恢复出 ${w.records} 个隐藏帧，跳过 ${w.skipped}` : ''],
+  ];
+  $('stats').innerHTML = items.map(([name, value, note]) => `<div class="stat"><span>${name}</span><b>${value}</b><span>${note}</span></div>`).join('');
+}
+
+// Frames by index; the clock starts once a second is buffered.
+const queue = [];
+let clockStart = null, frameMs = 1000 / 30, finished = false, consumed = 0;
+function release(frame) { frame.close(); consumed++; }
+function tick(now) {
+  if (consumed) { worker?.postMessage({ type: 'consumed', count: consumed }); consumed = 0; }
+  if (clockStart === null) {
+    // Decoded frames are few by design; the second of buffer is compressed, in the worker.
+    const ahead = Math.max(view.ahead, view.worker?.ahead ?? 0);
+    if (queue.length >= 2 && (ahead >= 30 || finished)) clockStart = now - queue[0].index * frameMs;
+  } else {
+    const due = (now - clockStart) / frameMs;
+    let latest = null;
+    while (queue.length && queue[0].index <= due) {
+      if (latest) { release(latest.frame); view.dropped++; }
+      latest = queue.shift();
+    }
+    if (latest) {
+      context.drawImage(latest.frame, 0, 0, screen.width, screen.height);
+      release(latest.frame);
+      view.shown++;
+      view.windowShown++;
+    } else if (!queue.length && !finished && due > (view.lastIndex ?? 0) + 1) {
+      view.stalls++;
+      clockStart = null; // rebuffer
+    }
+  }
+  if (now - view.windowStart >= 500) {
+    view.fps = view.windowShown * 1000 / (now - view.windowStart);
+    view.windowShown = 0;
+    view.windowStart = now;
+    renderStats();
+  }
+  requestAnimationFrame(tick);
+}
+
+$('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  worker?.terminate();
+  for (const item of queue.splice(0)) item.frame.close();
+  Object.assign(view, { shown: 0, dropped: 0, stalls: 0, windowShown: 0, windowStart: performance.now(), fps: 0, worker: null });
+  clockStart = null; finished = false; view.ahead = 0;
+  bench = $('bench').checked;
+  view.benchFrames = 0;
+  view.benchStart = performance.now();
+  if (!('VideoDecoder' in window)) { log('这个浏览器不支持 WebCodecs。', true); return; }
+  log('下载载体…');
+  const meta = await (await fetch($('meta').value)).json();
+  frameMs = 1000 / meta.fps;
+  worker = new Worker('./strong-worker.js', { type: 'module' });
+  worker.onmessage = ({ data }) => {
+    if (data.type === 'frame' && bench) {
+      data.frame.close();
+      worker.postMessage({ type: 'consumed', count: 1 });
+      if (!view.benchFrames) view.benchStart = performance.now(); // from the first frame: download and key derivation excluded
+      view.benchFrames++;
+      view.benchEnd = performance.now();
+      view.lastIndex = data.index;
+      log(`只测速度：已解出 ${view.benchFrames} 帧，平均 ${(view.benchFrames * 1000 / (view.benchEnd - view.benchStart)).toFixed(1)} 帧/秒（要 ≥ 30 才能实时播放）`);
+    } else if (data.type === 'frame') {
+      queue.push({ frame: data.frame, index: data.index });
+      view.lastIndex = data.index;
+      view.ahead = data.ahead;
+    } else if (data.type === 'stats') {
+      view.worker = data.stats;
+    } else if (data.type === 'loaded') {
+      log(`载体 ${data.carriers} 帧 · ${data.codec} · ${data.width}×${data.height}，隐藏视频 ${meta.frames} 帧 · ${meta.codec} · 约 ${meta.hiddenKbps} kbps`);
+    } else if (data.type === 'done') {
+      finished = true;
+    } else if (data.type === 'error') {
+      log(data.message, true);
+    }
+  };
+  worker.postMessage({ type: 'start', carrierUrl: $('carrier').value, meta, seed: $('seed').value });
+});
+view.windowStart = performance.now();
+requestAnimationFrame(tick);
+renderStats();
+</script>
+</body>
+</html>
