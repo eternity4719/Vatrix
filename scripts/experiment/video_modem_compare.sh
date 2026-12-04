@@ -16,6 +16,17 @@
 # is capped at ~30 % of the platform bitrate at best and collapses below it.
 # A hidden video would get ~1.1 Mbps after sync and coding overhead at a
 # 4.7 Mbps 1080p tier, against near-platform quality for the tile shuffle.
+#
+# On Bilibili itself, 2026-12-04: a private 60 s upload, four 15 s segments
+# (16/4, 16/8, 12/8, 8/4), every AVC tier fetched back with the uploader's
+# cookies (Mbps carried per segment; the tier's own bitrate for that segment):
+#   112 1080p high bitrate (members)  1.45 / 2.17 / 2.69 / 5.02   (11–19 Mbps)
+#   80  1080p (logged in)             1.42 / 1.81 / 1.61 / 5.02   (5–13 Mbps)
+#   64  720p                          0.77 / 0.62 / 2.40 / 1.08   (3–5.5 Mbps)
+#   32  480p                          0.49 / 0.35 / 0.35 / 0.44
+# Bilibili's rate follows the content: the 8 px segment drew 13 Mbps at 1080p
+# and kept ~5 Mbps of data, far above the fixed-rate model. A viewer script
+# fetching tier 80 with the viewer's login could carry a ~4 Mbps hidden video.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
