@@ -144,6 +144,64 @@ export function parseIntroHeader(text) {
   return header;
 }
 
+export const STRONG_HEADER_VERSION = 2;
+const STRONG_WITHOUT_SEED = 64;
+
+/**
+ * Digit string of a high-strength intro header, identical to
+ * StrongHeader::encode in Rust: version(2) flags(1) fps(2) codec(3×3)
+ * salt(16×3) [seed(1–40)] check(2). Flags: bit 0 the sound travels in the
+ * encrypted stream, bit 1 the upload's own track is spectrum-mirrored (never
+ * both). `codec` is `avc1.PPCCLL`, `salt` hex, `seed` decimal text or null.
+ */
+export function encodeStrongHeader({ audio = false, audioMirror = false, fps, codec, salt, seed = null }) {
+  if (audio && audioMirror) throw new Error("header field flags is out of range");
+  if (!Number.isInteger(fps) || fps < 1 || fps > 99) throw new Error("header field fps is out of range");
+  const codecBytes = /^avc1\.([0-9a-f]{6})$/i.exec(codec)?.[1].match(/../g).map((h) => parseInt(h, 16));
+  if (!codecBytes) throw new Error("header field codec is out of range");
+  const saltBytes = /^[0-9a-f]{32}$/i.test(salt) ? salt.match(/../g).map((h) => parseInt(h, 16)) : null;
+  if (!saltBytes) throw new Error("header field salt is out of range");
+  if (seed !== null && !/^[0-9]{1,40}$/.test(seed)) throw new Error("header field seed is out of range");
+  const digits = `0${STRONG_HEADER_VERSION}${(audio ? 1 : 0) | (audioMirror ? 2 : 0)}${String(fps).padStart(2, "0")}`
+    + [...codecBytes, ...saltBytes].map((b) => String(b).padStart(3, "0")).join("") + (seed ?? "");
+  return digits + headerChecksum(digits);
+}
+
+/** Parses a version-2 (high-strength) digit string into { strong: { audio, audioMirror, fps, codec, salt, seed } }. */
+export function parseStrongHeader(text) {
+  if (typeof text !== "string" || !/^[0-9]*$/.test(text)) throw new Error("header must contain only decimal digits");
+  if (text.length < STRONG_WITHOUT_SEED || text.length > STRONG_WITHOUT_SEED + 40) throw new Error(`strong header has ${text.length} digits`);
+  const version = Number(text.slice(0, 2));
+  if (version !== STRONG_HEADER_VERSION) throw new Error(`unknown header version ${version}`);
+  if (text.slice(-2) !== headerChecksum(text.slice(0, -2))) throw new Error("header checksum mismatch");
+  const flags = Number(text[2]);
+  if (flags > 2) throw new Error("header field flags is out of range");
+  const fps = Number(text.slice(3, 5));
+  if (fps < 1) throw new Error("header field fps is out of range");
+  const bytes = [];
+  for (let at = 5; at < 62; at += 3) {
+    const value = Number(text.slice(at, at + 3));
+    if (value > 255) throw new Error("header field salt is out of range");
+    bytes.push(value);
+  }
+  const hex = (list) => list.map((b) => b.toString(16).padStart(2, "0")).join("");
+  return {
+    strong: {
+      audio: (flags & 1) === 1,
+      audioMirror: (flags & 2) === 2,
+      fps,
+      codec: `avc1.${hex(bytes.slice(0, 3))}`,
+      salt: hex(bytes.slice(3)),
+      seed: text.length > STRONG_WITHOUT_SEED ? text.slice(62, -2) : null,
+    },
+  };
+}
+
+/** Either header version: version 1 as parseIntroHeader returns it, version 2 as { strong }. */
+export function parseAnyIntroHeader(text) {
+  return text.startsWith("02") && text.length >= STRONG_WITHOUT_SEED ? parseStrongHeader(text) : parseIntroHeader(text);
+}
+
 /**
  * Reads the intro header from a playing <video>: grabs frames at
  * `intervalMs` while the playhead is before `untilSeconds`, hands each to
@@ -239,8 +297,8 @@ export function scanIntro(video, { decode, untilSeconds = 1.5, intervalMs = 100,
               numeric: typeof text === 'string' && /^[0-9]+$/.test(text.trim()), decodeMs: Date.now() - beforeDecode });
             stage = 'parse-header';
             try {
-              const header = parseIntroHeader(text.trim());
-              emit('header-valid', { format: [18, 38].includes(text.trim().length) ? 'v1-legacy' : 'v1-audio', width: header.width, height: header.height, tile: header.tile,
+              const header = parseAnyIntroHeader(text.trim());
+              emit('header-valid', { format: header.strong ? 'v2-strong' : [18, 38].includes(text.trim().length) ? 'v1-legacy' : 'v1-audio', width: header.width, height: header.height, tile: header.tile,
                 margin: header.margin, invert: header.invert, audioMs: header.audioMs, audioMirror: header.audioMirror, hasSeed: header.seed !== null });
               return stop(header, 'found');
             } catch (error) {

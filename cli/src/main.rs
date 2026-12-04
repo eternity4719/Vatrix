@@ -81,6 +81,9 @@ struct ScrambleArgs {
     /// 高强度加密时藏起来的视频码率（kbps），默认 2500；载体最多装约 2800
     #[arg(long, requires = "strong")]
     video_kbps: Option<u32>,
+    /// 高强度加密时声音不放进加密数据，照旧做频谱翻转（音质好些，但听得出旋律）
+    #[arg(long, requires = "strong")]
+    no_strong_audio: bool,
 }
 
 #[derive(clap::Args)]
@@ -332,21 +335,27 @@ fn scramble_strong(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
         input: args.input,
         output_dir: args.output.unwrap_or_default(),
         seed: seed.clone(),
+        seed_in_intro: !args.no_seed_in_intro,
         video_kbps: args.video_kbps.unwrap_or(strong::DEFAULT_VIDEO_KBPS),
+        audio_in_stream: !args.no_strong_audio,
     };
     let result = strong::encode(tools, &params, &control, &mut progress_line("高强度加密", started))?;
+    let sound = match (result.audio, result.audio_mirror) {
+        (true, _) => "，声音一起加密",
+        (_, true) => "，声音照旧频谱翻转",
+        _ => "，原视频没有声音",
+    };
     eprintln!(
-        "{}高强度加密完成：{} 帧，隐藏视频约 {} kbps{}，用时 {}",
+        "{}高强度加密完成：{} 帧，隐藏视频约 {} kbps{sound}，用时 {}",
         if live { CLEAR_LINE } else { "" },
         result.frames,
         result.hidden_kbps,
-        if result.audio { "（含声音）" } else { "，原视频没有声音" },
         clock(started.elapsed().as_secs_f64())
     );
-    let public = !args.no_seed_in_intro;
-    eprintln!("\n贴进简介（插件靠这一行认出高强度视频）：\n{}", result.share_line(public.then_some(seed.as_str())));
-    if !public {
-        eprintln!("\nseed（只发给要看的人，别贴出来）：{seed}");
+    if params.seed_in_intro {
+        eprintln!("参数和 seed 都在片头二维码里：装了插件的人打开就能看。seed：{seed}");
+    } else {
+        eprintln!("参数在片头二维码里，seed 没写进去，只发给要看的人：{seed}");
     }
     println!("{}", result.output);
     Ok(())

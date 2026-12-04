@@ -1,4 +1,4 @@
-use vatrix_core::{HEADER_VERSION, HeaderError, IntroHeader};
+use vatrix_core::{HEADER_VERSION, HeaderError, IntroHeader, StrongHeader};
 
 fn sample() -> IntroHeader {
     IntroHeader {
@@ -253,4 +253,50 @@ fn rejects_out_of_range_fields_before_encoding() {
     ] {
         assert_eq!(header.encode().unwrap_err(), HeaderError::Field(name));
     }
+}
+
+fn strong_sample() -> StrongHeader {
+    StrongHeader {
+        audio_in_stream: true,
+        audio_mirror: false,
+        fps: 30,
+        codec: [0x64, 0x00, 0x28],
+        salt: std::array::from_fn(|i| (i * 17 + 1) as u8),
+        seed: Some("21357446952956128449095573859592399059".into()),
+    }
+}
+
+/// The same string viewer/vatrix.test.mjs expects from encodeStrongHeader.
+const STRONG_SAMPLE: &str =
+    "021301000000400010180350520690861031201371541711882052222390002135744695295612844909557385959239905953";
+
+#[test]
+fn strong_header_round_trips_with_and_without_a_seed() {
+    let header = strong_sample();
+    let digits = header.encode().unwrap();
+    assert_eq!(digits.len(), 64 + 38);
+    assert_eq!(digits, STRONG_SAMPLE);
+    assert_eq!(StrongHeader::parse(&digits).unwrap(), header);
+    assert_eq!(header.codec_string(), "avc1.640028");
+
+    let without = StrongHeader { seed: None, ..strong_sample() };
+    let digits = without.encode().unwrap();
+    assert_eq!(digits.len(), 64);
+    assert_eq!(StrongHeader::parse(&digits).unwrap(), without);
+    // A seed's leading zeros are part of its text, and of the key.
+    let zeros = StrongHeader { seed: Some("007".into()), ..strong_sample() };
+    assert_eq!(StrongHeader::parse(&zeros.encode().unwrap()).unwrap().seed.as_deref(), Some("007"));
+}
+
+#[test]
+fn strong_header_rejects_damage_and_impossible_fields() {
+    let mut digits = strong_sample().encode().unwrap().into_bytes();
+    digits[20] = if digits[20] == b'9' { b'8' } else { digits[20] + 1 };
+    assert_eq!(StrongHeader::parse(std::str::from_utf8(&digits).unwrap()).unwrap_err(), HeaderError::Checksum);
+    assert_eq!(StrongHeader { audio_mirror: true, ..strong_sample() }.encode().unwrap_err(), HeaderError::Field("flags"));
+    assert_eq!(StrongHeader { seed: Some("12a".into()), ..strong_sample() }.encode().unwrap_err(), HeaderError::Field("seed"));
+    assert_eq!(StrongHeader { fps: 0, ..strong_sample() }.encode().unwrap_err(), HeaderError::Field("fps"));
+    // A version-1 header is not a strong one, and the other way round.
+    assert!(matches!(StrongHeader::parse(&sample().encode().unwrap()), Err(HeaderError::Length(_))));
+    assert!(IntroHeader::parse(&strong_sample().encode().unwrap()).is_err());
 }

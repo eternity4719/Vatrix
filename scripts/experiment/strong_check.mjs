@@ -35,8 +35,10 @@ decoder.stdout.on('data', (chunk) => {
 });
 await new Promise((ok) => decoder.on('close', ok));
 
-for (let index = 0; index < frames.length; index++) {
-  const f = frames[index];
+// Uploads made by the app start with a one-second QR intro (meta.intro).
+const introFrames = Math.round((meta.intro ?? 0) * meta.fps);
+for (let index = 0; index < frames.length - introFrames; index++) {
+  const f = frames[index + introFrames];
   const t0 = performance.now();
   const { coded, confidence } = readCarrier({
     y: f.subarray(0, WIDTH * HEIGHT), yStride: WIDTH,

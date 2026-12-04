@@ -50,6 +50,17 @@ export function installUserscript({ createRestorer, strong = null, scanIntro, de
       storage.set(PAGES_KEY, rememberPageSettings(storage.get(PAGES_KEY, {}), pageKey, values, source));
     } catch { /* Memory is a convenience; this session still works without it. */ }
   }
+  // High-strength parameters per page, from the version-2 intro QR: kept apart
+  // from the tile settings, which they share nothing with.
+  const STRONG_PAGES_KEY = 'vatrix.bilibili.strong.v1';
+  function strongMemory() {
+    try { return (pageKey && storage.get(STRONG_PAGES_KEY, {})[pageKey]) || null; } catch { return null; }
+  }
+  function rememberStrong(meta) {
+    if (!pageKey) return;
+    try { storage.set(STRONG_PAGES_KEY, { ...storage.get(STRONG_PAGES_KEY, {}), [pageKey]: meta }); }
+    catch { /* As with the tile memory: this session still works. */ }
+  }
   function forgetPage() {
     if (!pageKey) return;
     try {
@@ -78,8 +89,10 @@ export function installUserscript({ createRestorer, strong = null, scanIntro, de
 
   function mount(video, toolbar) {
     const mountedPageKey = pageKey;
-    /** This page's high-strength parameters from its description, or null. */
-    const strongInfo = () => (strong && site.id === 'bilibili' ? strong.meta(site.description?.() ?? '') : null);
+    // High-strength parameters read from this page's intro QR (now or on an earlier visit).
+    let strongIntro = strongMemory();
+    /** This page's high-strength parameters: from its intro QR, else a prototype description line; or null. */
+    const strongInfo = () => (strong && site.id === 'bilibili' ? strongIntro ?? strong.meta(site.description?.() ?? '') : null);
     const area = video.closest(site.area);
     const wrapper = video.parentElement;
     const listeners = new AbortController();
@@ -375,6 +388,7 @@ export function installUserscript({ createRestorer, strong = null, scanIntro, de
     }
     function applyIntroHeader(header) {
       if (dead) return false;
+      if (header.strong) return applyStrongHeader(header.strong);
       // Seen before: the viewer has already been asked for this video's seed.
       const firstVisit = !pageMemory();
       fill({
@@ -410,6 +424,30 @@ export function installUserscript({ createRestorer, strong = null, scanIntro, de
         : '已按片头二维码开启，本视频的参数已记住。');
       return true;
     }
+    /** A version-2 intro: high-strength decoding takes over this page. */
+    function applyStrongHeader(header) {
+      if (!strong || site.id !== 'bilibili') {
+        message('这是高强度加密的视频，目前只能在 B 站上看。', true);
+        return false;
+      }
+      const firstVisit = !strongMemory();
+      strongIntro = strong.fromHeader(header);
+      rememberStrong(strongIntro);
+      enabled = true;
+      startRenderer();
+      updateToggle();
+      if (!enabled) return false;
+      if (header.seed === null && firstVisit) {
+        open();
+        const seedInput = form.elements.namedItem('seed');
+        seedInput.focus({ preventScroll: true });
+        seedInput.select();
+        message('高强度加密的视频，片头里没有 seed：在上面填发布者给的 seed，按回车生效。', true);
+        return true;
+      }
+      message(header.seed === null ? '已按片头开启高强度解码；片头不含 seed，沿用上面填的 seed。' : '已按片头开启高强度解码。');
+      return true;
+    }
     const audioStatus = shadow.getElementById('audio-status');
     let audioRestorer = null;
     let audioSource = '';
@@ -422,11 +460,15 @@ export function installUserscript({ createRestorer, strong = null, scanIntro, de
     }
     /** Keeps the audio restorer in line with `enabled`, the block length and the mirror. */
     function syncAudio() {
+      // A high-strength upload either carries its sound in the encrypted stream
+      // (played by the strong restorer) or mirrors its own track like the
+      // normal mode; the tile settings say nothing about it.
+      const strongMeta = strongInfo();
+      const plan = strongMeta ? { audioMs: 0, audioMirror: Boolean(strongMeta.audioMirror) } : settings;
       // An ad plays in the same element with its own, unscrambled sound.
-      const wanted = !dead && enabled && !site.suspended() && (settings.audioMs > 0 || settings.audioMirror) && Boolean(audio)
-        && !strongInfo(); // the high-strength prototype leaves the sound alone
+      const wanted = !dead && enabled && !site.suspended() && (plan.audioMs > 0 || plan.audioMirror) && Boolean(audio);
       const source = video.currentSrc || video.src || '';
-      if (audioRestorer && (audioRestorer.blockMs !== settings.audioMs || audioRestorer.mirror !== settings.audioMirror
+      if (audioRestorer && (audioRestorer.blockMs !== plan.audioMs || audioRestorer.mirror !== plan.audioMirror
         || audioSource !== source)) {
         audioRestorer.destroy();
         audioRestorer = null;
@@ -447,14 +489,14 @@ export function installUserscript({ createRestorer, strong = null, scanIntro, de
         audioSource = source;
         const download = () => audio.createAudioRestorer({
           video,
-          blockMs: settings.audioMs,
-          mirror: settings.audioMirror,
+          blockMs: plan.audioMs,
+          mirror: plan.audioMirror,
           host: shadow,
           locate: (signal) => audio.locateAudio(video, audioUrls, { since, signal }),
           report: audioReport,
         });
         // Mirror-only uploads are undone on the video's own sound; block reversal needs the whole track.
-        audioRestorer = settings.audioMs === 0
+        audioRestorer = plan.audioMs === 0
           ? audio.createRealtimeMirror({ video, report: audioReport, fallback: download })
           : download();
         ui.dataset.audioMode = audioRestorer.mode;

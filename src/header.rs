@@ -175,3 +175,116 @@ fn checksum(digits: &str) -> u8 {
         .bytes()
         .fold(0u32, |r, b| (r * 10 + u32::from(b - b'0')) % 97) as u8
 }
+
+/// Layout version of a high-strength intro.
+pub const STRONG_HEADER_VERSION: u8 = 2;
+/// Salt bytes in a high-strength header.
+pub const STRONG_SALT_BYTES: usize = 16;
+const STRONG_WITHOUT_SEED: usize = 64;
+const STRONG_SEED_DIGITS: std::ops::RangeInclusive<usize> = 1..=40;
+
+/// The intro header of a high-strength upload: what a player needs besides
+/// the seed to decrypt the picture (and the sound, when it travels with it).
+/// Version 2 layout, every field zero-padded to a fixed width:
+///
+/// | offset | digits | field                                                       |
+/// |--------|--------|-------------------------------------------------------------|
+/// | 0      | 2      | version, `02`                                               |
+/// | 2      | 1      | flags: bit 0 = sound in the encrypted stream, bit 1 = the   |
+/// |        |        | upload's own track spectrum-mirrored (never both)           |
+/// | 3      | 2      | frame rate of carrier and hidden video, 1–99                |
+/// | 5      | 9      | H.264 profile, constraint flags and level, 3 digits each    |
+/// | 14     | 48     | salt, 16 bytes of 3 digits each                             |
+/// | 62     | 1–40   | seed, the decimal text exactly as chosen (optional)         |
+/// | end    | 2      | checksum: all preceding digits as an integer mod 97         |
+///
+/// 64 digits without a seed. The seed only travels here when it is all
+/// digits; the key is derived from its text, so `007` and `7` differ. The
+/// carrier starts after the one-second intro.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrongHeader {
+    pub audio_in_stream: bool,
+    pub audio_mirror: bool,
+    pub fps: u8,
+    /// `avc1.PPCCLL` as three bytes.
+    pub codec: [u8; 3],
+    pub salt: [u8; STRONG_SALT_BYTES],
+    pub seed: Option<String>,
+}
+
+impl StrongHeader {
+    pub fn encode(&self) -> Result<String, HeaderError> {
+        self.validate()?;
+        let flags = u8::from(self.audio_in_stream) | u8::from(self.audio_mirror) << 1;
+        let mut digits = format!("{STRONG_HEADER_VERSION:02}{flags}{:02}", self.fps);
+        for byte in self.codec.iter().chain(&self.salt) {
+            digits.push_str(&format!("{byte:03}"));
+        }
+        if let Some(seed) = &self.seed {
+            digits.push_str(seed);
+        }
+        digits.push_str(&format!("{:02}", checksum(&digits)));
+        Ok(digits)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, HeaderError> {
+        if !text.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(HeaderError::NotDigits);
+        }
+        if text.len() < STRONG_WITHOUT_SEED || text.len() > STRONG_WITHOUT_SEED + STRONG_SEED_DIGITS.end() {
+            return Err(HeaderError::Length(text.len()));
+        }
+        let version = field::<u8>(&text[0..2], "version")?;
+        if version != STRONG_HEADER_VERSION {
+            return Err(HeaderError::Version(version));
+        }
+        let (payload, check) = text.split_at(text.len() - 2);
+        if check != format!("{:02}", checksum(payload)) {
+            return Err(HeaderError::Checksum);
+        }
+        let flags = field::<u8>(&text[2..3], "flags")?;
+        let byte = |at: usize, name: &'static str| -> Result<u8, HeaderError> { field::<u8>(&text[at..at + 3], name) };
+        let mut codec = [0u8; 3];
+        for (i, slot) in codec.iter_mut().enumerate() {
+            *slot = byte(5 + 3 * i, "codec")?;
+        }
+        let mut salt = [0u8; STRONG_SALT_BYTES];
+        for (i, slot) in salt.iter_mut().enumerate() {
+            *slot = byte(14 + 3 * i, "salt")?;
+        }
+        let seed = (text.len() > STRONG_WITHOUT_SEED).then(|| payload[62..].to_string());
+        let header = Self {
+            audio_in_stream: flags & 1 == 1,
+            audio_mirror: flags & 2 == 2,
+            fps: field(&text[3..5], "fps")?,
+            codec,
+            salt,
+            seed,
+        };
+        if flags > 3 {
+            return Err(HeaderError::Field("flags"));
+        }
+        header.validate()?;
+        Ok(header)
+    }
+
+    /// `avc1.PPCCLL`.
+    pub fn codec_string(&self) -> String {
+        format!("avc1.{:02x}{:02x}{:02x}", self.codec[0], self.codec[1], self.codec[2])
+    }
+
+    fn validate(&self) -> Result<(), HeaderError> {
+        if self.audio_in_stream && self.audio_mirror {
+            return Err(HeaderError::Field("flags"));
+        }
+        if !(1..=99).contains(&self.fps) {
+            return Err(HeaderError::Field("fps"));
+        }
+        if let Some(seed) = &self.seed {
+            if !STRONG_SEED_DIGITS.contains(&seed.len()) || !seed.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(HeaderError::Field("seed"));
+            }
+        }
+        Ok(())
+    }
+}

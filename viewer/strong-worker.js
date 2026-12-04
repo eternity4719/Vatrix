@@ -26,7 +26,7 @@ const sleep = () => new Promise((ok) => { wake = ok; setTimeout(ok, 10); });
 const poke = () => { const w = wake; wake = null; w?.(); };
 
 const stats = {
-  carriers: 0, corrected: 0, worst: 0, limit: (RS_N - RS_K) / 2, rescued: 0, rs: 0, auth: 0, records: 0, audio: 0, skipped: 0, hidden: 0,
+  carriers: 0, corrected: 0, worst: 0, limit: (RS_N - RS_K) / 2, rescued: 0, rs: 0, auth: 0, unmatched: 0, records: 0, audio: 0, skipped: 0, hidden: 0,
   copyMs: 0, readMs: 0, openMs: 0, path: '', format: '', size: '', windowStart: 0, windowCarriers: 0, fps: 0, ahead: 0, fetchMs: 0,
 };
 
@@ -136,6 +136,9 @@ async function openSource(source, signal) {
 const SHIFTS = [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6];
 
 function createPlayer({ source, meta, seed }) {
+  // Times from the page are the video's; the hidden stream starts after the intro (meta.intro seconds).
+  const intro = meta.intro ?? 0;
+  const introFrames = Math.round(intro * meta.fps);
   let session = 0;
   let abort = null;
   let opened = null;
@@ -209,7 +212,7 @@ function createPlayer({ source, meta, seed }) {
     pending = [];
     playhead = null;
     toKey = false;
-    minIndex = Math.floor(time * meta.fps);
+    minIndex = Math.floor((time - intro) * meta.fps);
     const queue = [];
     try {
       opened ??= await openSource(source, signal);
@@ -224,7 +227,10 @@ function createPlayer({ source, meta, seed }) {
       if (first < 0) first = 0;
 
       const process = async (frame) => {
-        const raw = Math.round(frame.timestamp / 1e6 * meta.fps);
+        const raw = Math.round(frame.timestamp / 1e6 * meta.fps) - introFrames;
+        if (raw < -SHIFTS.length) { frame.close(); return; } // an intro frame
+        // Until a frame has decrypted, failures are the intro's last frames, not damage.
+        const searching = shift === null;
         stats.format = String(frame.format);
         stats.size = `${frame.displayWidth}×${frame.displayHeight}`;
         const t0 = performance.now();
@@ -248,6 +254,11 @@ function createPlayer({ source, meta, seed }) {
         stats.openMs += performance.now() - t2;
         stats.carriers++;
         stats.windowCarriers++;
+        if (result.failed && searching && shift === null) {
+          // Not damage (yet): a long run of these means a wrong seed, or not our picture at all.
+          stats.unmatched++;
+          return;
+        }
         if (result.failed) {
           stats[result.failed]++;
           reader.lose();
@@ -323,7 +334,7 @@ function createPlayer({ source, meta, seed }) {
     run,
     feed,
     clock(time) {
-      playhead = time;
+      playhead = time - intro;
       feed();
       poke();
     },

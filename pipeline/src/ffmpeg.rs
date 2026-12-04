@@ -770,7 +770,7 @@ pub fn scramble_audio(
 
 /// [`scramble_audio`] that a job's `control` can pause and cancel.
 #[allow(clippy::too_many_arguments)]
-fn audio_pass(
+pub(crate) fn audio_pass(
     tools: &Tools,
     input: &str,
     mode: Mode,

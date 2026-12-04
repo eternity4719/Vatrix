@@ -5,10 +5,11 @@
  * decodes and decrypts it (viewer/strong-worker.js); the restorer here draws
  * the hidden frame for the player's current time on the overlay canvas.
  *
- * Until the intro QR carries it, the description says what the player needs
- * besides the seed: `Vatrix高强度 salt=<32 hex> codec=avc1.xxxxxx fps=30`,
- * optionally with `audio=opus` (the sound travels in the same stream; the
- * upload's own audio track is silence) and `seed=…`.
+ * What the player needs besides the seed comes from the version-2 intro QR
+ * (strongFromHeader), or, for the prototype uploads made before it, from a
+ * description line `Vatrix高强度 salt=<32 hex> codec=avc1.xxxxxx fps=30`
+ * with optional `audio=opus` (the sound travels in the stream; the upload's
+ * own track is silence) and `seed=…`.
  */
 
 const STRONG_MARK = /Vatrix\s*高强度\s+salt\s*[:：=]\s*([0-9a-f]{32})\s+codec\s*[:：=]\s*(avc1\.[0-9a-f]{6})\s+fps\s*[:：=]\s*([0-9]+)/iu;
@@ -17,23 +18,34 @@ const STRONG_AUDIO = /\baudio\s*[:：=]\s*opus\b/iu;
 /** Opus packets in the stream: 20 ms, 48 kHz stereo (viewer/strong.js AUDIO_PACKET_MS). */
 const PACKET_SECONDS = 0.02;
 
-/** The high-strength parameters in a description, or null for any other video. */
+/** Carrier frame size; the hidden video is letterboxed into it. */
+const STRONG_SIZE = { width: 1920, height: 1080 };
+
+/** The high-strength parameters in a description (the prototype's way, no intro), or null. */
 export function strongMeta(text) {
   const match = STRONG_MARK.exec(text ?? '');
   if (!match) return null;
   return {
+    ...STRONG_SIZE, intro: 0, audioMirror: false,
     salt: match[1].toLowerCase(), codec: match[2].toLowerCase(), fps: Number(match[3]),
-    width: 1920, height: 1080, seed: STRONG_SEED.exec(text)?.[1] ?? null, audio: STRONG_AUDIO.test(text),
+    seed: STRONG_SEED.exec(text)?.[1] ?? null, audio: STRONG_AUDIO.test(text),
   };
+}
+
+/** The parameters from a version-2 intro QR (parseStrongHeader's `strong`): the carrier follows its one second. */
+export function strongFromHeader(strong) {
+  return { ...STRONG_SIZE, intro: 1, ...strong };
 }
 
 /**
  * Plays the hidden sound: Opus packets from the worker, decoded with
  * WebCodecs, each scheduled on an AudioContext at the time the video's clock
  * says. Follows pause, seek, speed, volume and mute of the video; re-anchors
- * when the two clocks drift apart.
+ * when the two clocks drift apart. Packet times are the hidden stream's,
+ * which starts `intro` seconds into the video.
  */
-function createStrongAudio(video, signal, report) {
+function createStrongAudio(video, intro, signal, report) {
+  const now = () => video.currentTime - intro;
   const context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
   const gain = context.createGain();
   gain.connect(context.destination);
@@ -93,7 +105,7 @@ function createStrongAudio(video, signal, report) {
         report('高强度：浏览器还没允许出声，点一下页面就有声音了。', true);
       }
     });
-    anchor = context.currentTime + 0.05 - video.currentTime / video.playbackRate;
+    anchor = context.currentTime + 0.05 - now() / video.playbackRate;
     for (const index of [...decoded.keys()].sort((a, b) => a - b)) schedule(index);
   }
   const on = (name, handler) => video.addEventListener(name, handler, { signal });
@@ -103,19 +115,19 @@ function createStrongAudio(video, signal, report) {
   document.addEventListener('pointerdown', () => { void context.resume().then(() => { if (anchor === null) anchorNow(); }); }, { signal });
   // The two clocks drift; a tenth of a second is audible against lips, so re-anchor before that.
   const drift = setInterval(() => {
-    for (const index of decoded.keys()) if (index * PACKET_SECONDS < video.currentTime - 2) decoded.delete(index);
+    for (const index of decoded.keys()) if (index * PACKET_SECONDS < now() - 2) decoded.delete(index);
     if (anchor === null) {
       if (!video.paused && !video.seeking && video.readyState >= 3) anchorNow();
       return;
     }
     const heard = (context.currentTime - anchor) * video.playbackRate;
-    if (Math.abs(heard - video.currentTime) > 0.06) anchorNow();
+    if (Math.abs(heard - now()) > 0.06) anchorNow();
   }, 500);
   volume();
 
   return {
     push(index, data) {
-      if (index * PACKET_SECONDS < video.currentTime - 0.5) return; // behind the playhead (after a seek)
+      if (index * PACKET_SECONDS < now() - 0.5) return; // behind the playhead (after a seek)
       decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: index * PACKET_SECONDS * 1e6, duration: PACKET_SECONDS * 1e6, data }));
     },
     /** A seek: everything buffered belongs to the old position. */
@@ -189,7 +201,10 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
   let problem = '';
   let carriersAtProblem = 0;
   const listeners = new AbortController();
-  const sound = meta.audio ? createStrongAudio(video, listeners.signal, report) : null;
+  const intro = meta.intro ?? 0;
+  /** The hidden frame due at the playhead; negative during the intro. */
+  const dueFrame = () => Math.floor((video.currentTime - intro) * meta.fps + 1e-3);
+  const sound = meta.audio ? createStrongAudio(video, intro, listeners.signal, report) : null;
 
   const release = (frame) => { frame.close(); consumed++; };
   const flush = () => {
@@ -215,7 +230,8 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
       if (problem && stats.carriers > carriersAtProblem) problem = '';
       if (problem) return;
       const bad = stats.rs + stats.auth;
-      const note = stats.auth && !stats.records ? ' · 校验全部失败：seed 不对？' : '';
+      // Two seconds of frames that decrypt under no offset: the seed is wrong (or the picture is not ours).
+      const note = !stats.records && stats.unmatched > 2 * meta.fps ? ' · 一帧都解不开：seed 不对？' : '';
       report(`高强度 · ${quality} · 解码 ${stats.fps.toFixed(0)} 帧/秒 · 缓冲 ${(stats.ahead / meta.fps).toFixed(1)} 秒 · 坏帧 ${bad}${note}`,
         Boolean(note));
     } else if (data.type === 'error') {
@@ -233,7 +249,7 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
   // callbacks but keeps firing timeupdate): late frames are dropped here, and
   // the worker skips picture that fell behind so the sound keeps coming.
   video.addEventListener('timeupdate', () => {
-    const due = Math.floor(video.currentTime * meta.fps + 1e-3);
+    const due = dueFrame();
     while (queue.length > 1 && queue[1].index <= due) release(queue.shift().frame);
     flush();
     worker.postMessage({ type: 'clock', time: video.currentTime });
@@ -256,7 +272,7 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
     geometry: { width: meta.width, height: meta.height },
     draw() {
       if (destroyed) throw new Error('restorer has been destroyed');
-      const due = Math.floor(video.currentTime * meta.fps + 1e-3);
+      const due = dueFrame();
       // Everything before the due frame is late; keep the newest of those to show.
       let next = null;
       while (queue.length && queue[0].index <= due) {

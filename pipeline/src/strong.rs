@@ -246,9 +246,13 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
+use vatrix_core::{StrongHeader, Yuv420Layout};
+
 use crate::ffmpeg::{
-    JobControl, Progress, TempFile, Tools, beside, command, drain_stderr, kill, probe, unused_path, wait,
+    JobControl, Mode, Progress, TempFile, Tools, audio_pass, beside, command, drain_stderr, kill, probe, unused_path,
+    wait,
 };
+use crate::intro;
 
 /// Carrier and hidden video both run at 30 fps: the player maps the
 /// playhead to frame indices with this one rate.
@@ -263,35 +267,35 @@ pub struct StrongParams {
     /// Empty: next to the input.
     pub output_dir: String,
     pub seed: String,
+    /// Write the seed into the intro QR: anyone with the script can watch.
+    /// Only a seed of at most 40 digits fits.
+    pub seed_in_intro: bool,
     pub video_kbps: u32,
+    /// The sound travels in the encrypted stream (the upload's track is
+    /// silence); otherwise the track is spectrum-mirrored as in the normal mode.
+    pub audio_in_stream: bool,
 }
 
 #[derive(Debug, serde::Serialize)]
 pub struct StrongResult {
     pub output: String,
-    /// Hex; with the codec, the rate and whether sound came along, what a player needs besides the seed.
+    /// Hex; with the codec and the rate, what a player needs besides the seed.
     pub salt: String,
     pub codec: String,
     pub fps: u32,
+    /// The sound is in the encrypted stream.
     pub audio: bool,
+    /// The upload's own track is the mirrored sound.
+    pub audio_mirror: bool,
     pub frames: usize,
     pub carriers: usize,
     /// The hidden stream's real rate, sound included.
     pub hidden_kbps: u32,
 }
 
-impl StrongResult {
-    /// The line for the video's description, until the intro QR carries it.
-    pub fn share_line(&self, seed: Option<&str>) -> String {
-        let mut line = format!("Vatrix高强度 salt={} codec={} fps={}", self.salt, self.codec, self.fps);
-        if self.audio {
-            line.push_str(" audio=opus");
-        }
-        if let Some(seed) = seed {
-            line.push_str(&format!(" seed={seed}"));
-        }
-        line
-    }
+/// Whether `seed` can travel in the intro QR.
+pub fn seed_fits_intro(seed: &str) -> bool {
+    (1..=40).contains(&seed.len()) && seed.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// A random seed for high-strength videos: 38 decimal digits (~126 bits),
@@ -372,6 +376,13 @@ fn split_access_units(h264: &[u8]) -> Result<(Vec<Unit>, String), String> {
     Ok((units, codec))
 }
 
+/// `avc1.PPCCLL` → its three bytes.
+fn codec_bytes(codec: &str) -> Result<[u8; 3], String> {
+    let hex = codec.strip_prefix("avc1.").filter(|h| h.len() == 6).ok_or_else(|| format!("看不懂的编码 {codec}"))?;
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| format!("看不懂的编码 {codec}"));
+    Ok([byte(0)?, byte(2)?, byte(4)?])
+}
+
 /// Opus packets of an Ogg file, headers (the first two packets) left out.
 fn opus_packets(ogg: &[u8]) -> Result<Vec<Unit>, String> {
     let mut packets = Vec::new();
@@ -401,10 +412,13 @@ fn opus_packets(ogg: &[u8]) -> Result<Vec<Unit>, String> {
         .collect())
 }
 
-/// Encodes a high-strength upload: the source (letterboxed into 1080p, 30
-/// fps, H.264 at `video_kbps`) and its sound (Opus 64k) as one encrypted
-/// stream, painted into carrier frames, encoded like any upload (x264 crf 16)
-/// with a silent audio track. Writes `<name>.vatrix-strong.mp4`.
+/// Encodes a high-strength upload: the one-second QR intro (a
+/// [`StrongHeader`]), then the source (letterboxed into 1080p, 30 fps, H.264
+/// at `video_kbps`) as one encrypted stream painted into carrier frames,
+/// encoded like any upload (x264 crf 16). The sound either joins the stream
+/// (Opus 64k; the upload's track is then silence) or becomes the upload's
+/// track spectrum-mirrored, as in the normal mode. Writes
+/// `<name>.vatrix-strong.mp4`.
 pub fn encode(
     tools: &Tools,
     params: &StrongParams,
@@ -413,6 +427,9 @@ pub fn encode(
 ) -> Result<StrongResult, String> {
     if params.seed.is_empty() {
         return Err("高强度加密需要 seed".into());
+    }
+    if params.seed_in_intro && !seed_fits_intro(&params.seed) {
+        return Err("只有 40 位以内的纯数字 seed 能写进片头；换成随机 seed，或者不写进片头".into());
     }
     let info = probe(tools, &params.input)?;
     let rate = params.video_kbps.max(100);
@@ -433,7 +450,8 @@ pub fn encode(
     let (mut units, codec) = split_access_units(&std::fs::read(hidden.path()).map_err(|e| e.to_string())?)?;
     let frames = units.len();
 
-    let audio = info.has_audio;
+    let audio = info.has_audio && params.audio_in_stream;
+    let audio_mirror = info.has_audio && !params.audio_in_stream;
     if audio {
         let ogg = TempFile::new("ogg")?;
         let ogg_path = ogg.path().to_string_lossy().into_owned();
@@ -454,15 +472,42 @@ pub fn encode(
     let mut salt = [0u8; SALT_BYTES];
     getrandom::fill(&mut salt).map_err(|e| format!("取不到系统随机数: {e}"))?;
     let key = derive_key(&params.seed, &salt);
+    let codec_bytes = codec_bytes(&codec)?;
+    let header = StrongHeader {
+        audio_in_stream: audio,
+        audio_mirror,
+        fps: FPS as u8,
+        codec: codec_bytes,
+        salt,
+        seed: params.seed_in_intro.then(|| params.seed.clone()),
+    };
+    let layout = Yuv420Layout::packed(WIDTH, HEIGHT).map_err(|e| e.to_string())?;
+    let intro_frame = intro::render_digits(&header.encode().map_err(|e| e.to_string())?, layout)?;
+    let intro_frames = intro::frame_count(f64::from(FPS), intro::INTRO_SECONDS) as usize;
+
+    // The mirrored track is built for an upload whose content starts after the intro second, like the normal mode's.
+    let mirrored = if audio_mirror {
+        control.checkpoint()?;
+        Some(audio_pass(tools, &params.input, Mode::Scramble, 0, true, info.audio_channels, Some(intro::INTRO_SECONDS), control)?)
+    } else {
+        None
+    };
+    let audio_input = mirrored.as_ref().map(|f| f.path().to_string_lossy().into_owned());
 
     let dir = if params.output_dir.is_empty() { beside(&params.input)? } else { Path::new(&params.output_dir).to_path_buf() };
     let stem = Path::new(&params.input).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "video".into());
     let target = unused_path(dir.join(format!("{stem}.vatrix-strong.mp4")));
     let part = TempFile::beside(&target);
     let size = format!("{WIDTH}x{HEIGHT}");
-    let mut encoder = command(tools.ffmpeg())
-        .args(["-v", "error", "-nostats", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &size, "-r", &FPS.to_string(), "-i", "-"])
-        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v", "-map", "1:a", "-shortest"])
+    let mut encoder = command(tools.ffmpeg());
+    encoder.args(["-v", "error", "-nostats", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &size, "-r", &FPS.to_string(), "-i", "-"]);
+    match &audio_input {
+        Some(path) => encoder.args(["-i", path.as_str()]),
+        // Silence: without the script there is nothing to hear.
+        None => encoder.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]),
+    };
+    let mut encoder = encoder
+        .args(["-map", "0:v", "-map", "1:a", "-shortest"])
         .args(["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4"])
         .arg(part.path())
         .stdin(Stdio::piped())
@@ -472,6 +517,12 @@ pub fn encode(
         .map_err(|e| format!("无法启动 ffmpeg（编码载体）: {e}"))?;
     let errors = drain_stderr(encoder.stderr.take());
     let mut stdin = encoder.stdin.take().ok_or("载体编码器没有输入管道")?;
+    let total = (intro_frames + carriers) as u64;
+    for _ in 0..intro_frames {
+        if stdin.write_all(&intro_frame).is_err() {
+            break;
+        }
+    }
     let mut frame = vec![0u8; WIDTH * HEIGHT * 3 / 2];
     for i in 0..carriers {
         if let Err(error) = control.checkpoint() {
@@ -485,7 +536,7 @@ pub fn encode(
         if stdin.write_all(&frame).is_err() {
             break; // the encoder died; its log says why
         }
-        progress(Progress { done: i as u64 + 1, total: carriers as u64 });
+        progress(Progress { done: (intro_frames + i + 1) as u64, total });
     }
     drop(stdin);
     if !wait(&mut encoder) {
@@ -498,6 +549,7 @@ pub fn encode(
         codec,
         fps: FPS,
         audio,
+        audio_mirror,
         frames,
         carriers,
         hidden_kbps: (stream.len() as f64 * 8.0 / (frames as f64 / f64::from(FPS)) / 1000.0).round() as u32,

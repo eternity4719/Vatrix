@@ -8,7 +8,33 @@ import {
   createMirrorStream, encodeIntroHeader, encodeWav, findAudioGrid, findAudioSync, MIRROR_STREAM_LATENCY, MIRROR_TREBLE_CUT_HZ,
   mirrorAudioSpectrum, mirrorAudioSpectrumAsync,
   parseIntroHeader, planGeometry, reverseAudioBlocks, seedFromText, seededPermutation, SYNC_CHIRP_LEAD, syncChirp,
+  encodeStrongHeader, parseAnyIntroHeader, parseStrongHeader,
 } from './vatrix.js';
+
+// Shared with tests/header.rs (STRONG_SAMPLE): the browser must read what the app writes.
+const STRONG_SAMPLE = '021301000000400010180350520690861031201371541711882052222390002135744695295612844909557385959239905953';
+const strongSample = {
+  audio: true, audioMirror: false, fps: 30, codec: 'avc1.640028',
+  salt: Array.from({ length: 16 }, (_, i) => ((i * 17 + 1) & 255).toString(16).padStart(2, '0')).join(''),
+  seed: '21357446952956128449095573859592399059',
+};
+
+test('strong intro header matches the Rust layout and round-trips', () => {
+  assert.equal(encodeStrongHeader(strongSample), STRONG_SAMPLE);
+  assert.deepEqual(parseStrongHeader(STRONG_SAMPLE).strong, strongSample);
+  assert.deepEqual(parseAnyIntroHeader(STRONG_SAMPLE).strong, strongSample);
+  const bare = encodeStrongHeader({ ...strongSample, seed: null });
+  assert.equal(bare.length, 64);
+  assert.equal(parseStrongHeader(bare).strong.seed, null);
+  assert.equal(parseStrongHeader(encodeStrongHeader({ ...strongSample, seed: '007' })).strong.seed, '007');
+  const damaged = STRONG_SAMPLE.slice(0, 20) + ((Number(STRONG_SAMPLE[20]) + 1) % 10) + STRONG_SAMPLE.slice(21);
+  assert.throws(() => parseStrongHeader(damaged), /checksum/);
+  assert.throws(() => encodeStrongHeader({ ...strongSample, audioMirror: true }), /flags/);
+  // A version-1 header still parses as version 1 through the dispatcher.
+  const v1 = parseAnyIntroHeader(encodeIntroHeader({ width: 1920, height: 1080, tile: 40, margin: 0 }));
+  assert.equal(v1.strong, undefined);
+  assert.equal(v1.tile, 40);
+});
 
 test('known-answer vectors match vatrix_core', () => {
   assert.deepEqual(seededPermutation(16, 1), [2, 11, 10, 6, 7, 13, 14, 0, 12, 5, 15, 9, 3, 8, 4, 1]);

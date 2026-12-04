@@ -41,7 +41,12 @@ pub fn frame_count(fps: f64, seconds: f64) -> u64 {
 /// navy limited-range yuv420p frame. The symbol keeps an integer number of
 /// pixels per module so its edges stay crisp through our own encode.
 pub fn render_frame(header: &IntroHeader, layout: Yuv420Layout) -> Result<Vec<u8>, String> {
-    let digits = header.encode().map_err(|e| e.to_string())?;
+    render_digits(&header.encode().map_err(|e| e.to_string())?, layout)
+}
+
+/// [`render_frame`] for any header's digit string, such as a version-2
+/// [`vatrix_core::StrongHeader`].
+pub fn render_digits(digits: &str, layout: Yuv420Layout) -> Result<Vec<u8>, String> {
     let code = qrcode::QrCode::with_error_correction_level(digits.as_bytes(), qrcode::EcLevel::H)
         .map_err(|e| format!("无法生成二维码: {e}"))?;
     let modules = code.width();
