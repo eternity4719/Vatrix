@@ -1,8 +1,8 @@
-# name kind(flip|perm) segments
-mirror flip 1
-flip2 flip 2
-flip4 flip 4
-flip8 flip 8
-perm4 perm 4
-perm8 perm 8
-perm16 perm 16
+# name kind(flip|perm) segments; the name is the listening file's name
+1-现在的整段翻转 flip 1
+2-原地翻转2段 flip 2
+3-原地翻转4段 flip 4
+4-原地翻转8段 flip 8
+5-打乱顺序4段 perm 4
+6-打乱顺序8段 perm 8
+7-打乱顺序16段 perm 16

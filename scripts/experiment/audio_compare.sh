@@ -11,7 +11,7 @@
 # Platform models: aac128 and aac64 (Bilibili-like tiers), opus96 (YouTube-like).
 #
 # Usage (Git Bash, from anywhere):
-#   scripts/experiment/audio_compare.sh <audio or video> [schemes file] [seconds long] [seconds start]
+#   scripts/experiment/audio_compare.sh <audio or video> [schemes file] [seconds long] [seconds start] [clip name]
 # Schemes default to audio_schemes.txt next to this script, one per line:
 #   <name> <flip|perm> <segments>
 # Results are appended to target/experiment/audio_compare/results.csv:
@@ -19,7 +19,7 @@
 #   that band's centre (Hz), mean band drop (dB), leak
 # Leak is how much of the source's spectral shape is left in the scrambled
 # track (1 = all of it, 0 = none), see `audio_variants leak`.
-# Next to the CSV, <clip>/<scheme>-scrambled.wav and -restored-aac128.wav are for listening.
+# Next to the CSV, <clip>/0-原声.wav, <scheme>-打乱后.wav and <scheme>-还原后.wav (aac128) are for listening.
 #
 # Findings, 2026-12, 39 s of TTS speech and 30 s of piano music, seed "compare"
 # (aac128 SNR restored, plain 33.5 speech / 24.2 music; worst band drop; leak on speech):
@@ -49,7 +49,7 @@ WORK="$ROOT/target/experiment/audio_compare"
 
 mkdir -p "$WORK"
 cargo build --release --example audio_variants --manifest-path "$ROOT/Cargo.toml" >&2
-clip=$(basename "${SOURCE%.*}")
+clip=${5:-$(basename "${SOURCE%.*}")}
 mkdir -p "$WORK/$clip"
 cd "$WORK"
 RAW="-f f32le -ar 48000 -ac 2"
@@ -75,19 +75,19 @@ encode() { # <in.f32> <platform> <out.f32>
 wav() { "$FFMPEG" -v error -y $RAW -i "$1" -c:a pcm_s16le "$2" </dev/null; }
 
 for p in $PLATFORMS; do encode ref.f32 "$p" "plain_$p.f32"; done
-wav ref.f32 "$clip/source.wav"
+wav ref.f32 "$clip/0-原声.wav"
 
 while read -r name kind segments; do
   [ -z "$name" ] || [ "${name#\#}" != "$name" ] && continue
   "$TOOL" scramble "$kind" "$segments" "$SEED" src.f32 scrambled.f32
   leak=$("$TOOL" leak ref.f32 scrambled.f32)
-  wav scrambled.f32 "$clip/$name-scrambled.wav"
+  wav scrambled.f32 "$clip/$name-打乱后.wav"
   for p in $PLATFORMS; do
     encode scrambled.f32 "$p" platform.f32
     "$TOOL" restore "$kind" "$segments" "$SEED" platform.f32 restored.f32 8192 3001
     read -r snr_plain snr_restored drop band mean _ _ < <("$TOOL" measure ref.f32 "plain_$p.f32" restored.f32)
     echo "$clip,$p,$name,$snr_plain,$snr_restored,$drop,$band,$mean,$leak" | tee -a results.csv
-    [ "$p" = aac128 ] && wav restored.f32 "$clip/$name-restored-aac128.wav"
+    [ "$p" = aac128 ] && wav restored.f32 "$clip/$name-还原后.wav"
     rm -f platform.f32 restored.f32
   done
   rm -f scrambled.f32
