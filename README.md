@@ -7,7 +7,8 @@
 **把视频打乱成方块再上传，只有装了插件的人能看到原样。**
 
 画面切块打乱、声音频谱翻转，传到哔哩哔哩或 YouTube 后，平台和路人看到的只是一片方块、听到的是听不懂的声音；<br>
-观众装上 Vatrix 油猴脚本，打开播放页就会在浏览器里实时还原，画面和声音都回来。
+观众装上 Vatrix 油猴脚本，打开播放页就会在浏览器里实时还原，画面和声音都回来。<br>
+想要真正的加密，可以用<a href="#-高强度加密试验">高强度加密</a>：整个视频和声音用 seed 加密成数据方块，没有 seed 谁也解不开。
 
 [![Release](https://img.shields.io/github/v/release/eternity4719/Vatrix?style=for-the-badge&color=3b82f6&label=最新版本)](https://github.com/eternity4719/Vatrix/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/eternity4719/Vatrix/total?style=for-the-badge&color=6366f1&label=下载)](https://github.com/eternity4719/Vatrix/releases)
@@ -130,8 +131,8 @@ vatrix scramble 视频.mp4 --strong        # 高强度加密（试验），见�
   这样的 seed 没法靠一个个试猜出来；手填的短 seed、常见词很容易被试出来。
 - **声音**：默认一起加密，上传后没装脚本的人听到的是静音；关掉「声音一起加密」（命令行 `--no-strong-audio`）则照旧频谱翻转。
 - **观众**：装好油猴脚本，在 B 站**登录**后打开视频，读到片头二维码自动开始解密。没登录时 B 站只给 480P，数据读不出来。
-- **代价**：画质降到约 2.5 Mbps 的 1080p30；暂时只支持 B 站；转码偶尔损坏的帧会让画面停顿一下（不到 1 秒）。
-  桌面程序还不能播放高强度加密的视频。
+- **和打乱方块比**：还原后没有方块之间的接缝，但视频要先压到约 2.5 Mbps 的 1080p30 才装得进去，画质会比原片糊一些。
+- **限制**：暂时只支持 B 站；转码偶尔损坏的帧会让画面停顿一下（不到 1 秒）；桌面程序还不能播放高强度加密的视频。
 
 实测数据和格式说明见 [`pipeline/src/strong.rs`](pipeline/src/strong.rs) 与 [`scripts/experiment/video_modem_compare.sh`](scripts/experiment/video_modem_compare.sh)。
 
@@ -152,13 +153,18 @@ vatrix scramble 视频.mp4 --strong        # 高强度加密（试验），见�
 <details>
 <summary><b>这是加密吗？</b></summary>
 
-不是。这是可逆的打乱：拿到参数的人都能还原。它的作用是让画面和声音在平台上看不出、听不出原来的内容。
+分两种。默认的打乱方块不是加密，是可逆的打乱：拿到参数的人都能还原，作用是让画面和声音在平台上看不出、听不出原来的内容；
+方块里的画面还在，用程序拼回去也有可能。
+
+[高强度加密](#-高强度加密试验)是真加密：视频和声音压缩后用 AES-256-GCM 加密，密钥由 seed 经 PBKDF2 算出，每个视频的盐随机。
+没有 seed 就解不开；用 38 位随机数字的 seed，全世界的显卡一起试也要远超宇宙年龄的时间。
 </details>
 
 <details>
 <summary><b>没装脚本的人看到什么？</b></summary>
 
-一片打乱的方块，声音是翻转过的，听不懂。开头 1 秒是 Vatrix 的二维码。
+打乱方块模式：一片打乱的方块，声音是翻转过的，听不懂。高强度加密：满屏雪花一样的数据方块，声音一起加密时是静音。
+两种都是开头 1 秒 Vatrix 的二维码。
 </details>
 
 <details>
@@ -170,7 +176,9 @@ vatrix scramble 视频.mp4 --strong        # 高强度加密（试验），见�
 <details>
 <summary><b>画质会变差多少？</b></summary>
 
-视频要经过 Vatrix 编码和平台转码两次压缩，方块边缘会有轻微接缝。用默认参数传 B 站 1080p，插画类视频还原后的画质和直接上传相差不大（VMAF 约 91 对 92）；细节特别多的游戏画面损失大一些。tile 越大越接近原画质。
+打乱方块模式：视频要经过 Vatrix 编码和平台转码两次压缩，方块边缘会有轻微接缝。用默认参数传 B 站 1080p，插画类视频还原后的画质和直接上传相差不大（VMAF 约 91 对 92）；细节特别多的游戏画面损失大一些。tile 越大越接近原画质。
+
+高强度加密：没有方块接缝，但视频只能压到约 2.5 Mbps 的 1080p30 再藏进数据里，细节比原片糊一些，大致是普通在线视频的中档清晰度。
 </details>
 
 <details>
@@ -195,11 +203,11 @@ vatrix scramble 视频.mp4 --strong        # 高强度加密（试验），见�
 
 | 部分 | 技术 | 位置 |
 |---|---|---|
-| 核心库 | Rust：分块置换、片头协议、频谱翻转，无依赖 | [`src/`](src) |
-| 视频流水线 | Rust：ffmpeg 子进程、片头二维码，桌面端和命令行共用 | [`pipeline/`](pipeline) |
+| 核心库 | Rust：分块置换、片头协议（含高强度的 02 版）、频谱翻转，无依赖 | [`src/`](src) |
+| 视频流水线 | Rust：ffmpeg 子进程、片头二维码、高强度加密编码（RS 纠错、AES-256-GCM），桌面端和命令行共用 | [`pipeline/`](pipeline) |
 | 桌面程序 | Tauri 2 + React + TypeScript + Linaria | [`app/`](app) · [说明](app/README.md) |
 | 命令行 | Rust + clap | [`cli/`](cli) |
-| 油猴脚本 | 原生 JS + WebGL2 + AudioWorklet，与核心库逐位一致 | [`userscript/`](userscript) · [说明](userscript/README.md) |
+| 油猴脚本 | 原生 JS + WebGL2 + AudioWorklet，与核心库逐位一致；高强度解密在 Worker 里用 WebCodecs | [`userscript/`](userscript) · [说明](userscript/README.md) |
 | 网页还原器 | 浏览器里还原本地文件，开发调试用 | [`viewer/`](viewer) |
 
 **从源码构建**：需要 Rust 1.85+ 和 Node 22，以及 ffmpeg（Windows 上运行 `scripts/fetch-ffmpeg.ps1` 下载到 `tools/ffmpeg`，其他平台用系统的）。
