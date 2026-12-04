@@ -14,23 +14,47 @@ function random(seed) {
   };
 }
 
-test('RS corrects up to 16 byte errors and gives up beyond', () => {
+test('RS corrects up to half its parity in byte errors and gives up beyond', () => {
   const rand = random(1);
-  for (let trial = 0; trial < 200; trial++) {
+  const limit = (RS_N - RS_K) / 2;
+  for (let trial = 0; trial < 300; trial++) {
     const data = Uint8Array.from({ length: RS_K }, () => Math.floor(rand() * 256));
     const word = rsEncode(data);
-    const errors = trial % 18;
+    const errors = trial % (limit + 2);
     const hit = new Set();
     while (hit.size < errors) hit.add(Math.floor(rand() * RS_N));
     for (const i of hit) word[i] ^= 1 + Math.floor(rand() * 255);
     const fixed = rsDecode(word);
-    if (errors <= 16) {
+    if (errors <= limit) {
       assert.equal(fixed, errors, `trial ${trial}`);
       assert.deepEqual(word.subarray(0, RS_K), data);
     } else {
-      assert.ok(fixed === -1 || !word.subarray(0, RS_K).every((b, i) => b === data[i]) || fixed > 16,
+      assert.ok(fixed === -1 || !word.subarray(0, RS_K).every((b, i) => b === data[i]) || fixed > limit,
         'beyond capacity must not silently pass as clean');
     }
+  }
+});
+
+test('RS with erasures: 2·errors + erasures up to the parity count', () => {
+  const rand = random(3);
+  const nsym = RS_N - RS_K;
+  for (let trial = 0; trial < 300; trial++) {
+    const data = Uint8Array.from({ length: RS_K }, () => Math.floor(rand() * 256));
+    const word = rsEncode(data);
+    const erasureCount = Math.floor(rand() * (nsym + 1));
+    const errorCount = Math.floor(rand() * (Math.floor((nsym - erasureCount) / 2) + 1));
+    const positions = [];
+    const used = new Set();
+    while (positions.length < erasureCount + errorCount) {
+      const p = Math.floor(rand() * RS_N);
+      if (!used.has(p)) { used.add(p); positions.push(p); }
+    }
+    const erasures = positions.slice(0, erasureCount);
+    // Erased bytes: about half really wrong. Errors: always wrong, not flagged.
+    for (const p of erasures) if (rand() < 0.5) word[p] ^= 1 + Math.floor(rand() * 255);
+    for (const p of positions.slice(erasureCount)) word[p] ^= 1 + Math.floor(rand() * 255);
+    assert.ok(rsDecode(word, erasures) >= 0, `trial ${trial}: ${errorCount} errors + ${erasureCount} erasures`);
+    assert.deepEqual(word.subarray(0, RS_K), data, `trial ${trial}`);
   }
 });
 

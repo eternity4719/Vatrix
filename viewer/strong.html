@@ -25,7 +25,7 @@
 <body>
 <main>
   <form id="form">
-    <label>载体视频（分片 MP4）<input class="wide" id="carrier" value="/target/experiment/strong/御剑问道/carrier-frag.mp4"></label>
+    <label>载体视频（分片 MP4）<input class="wide" id="carrier" value="/target/experiment/strong_upload/bili2/video-80-7.m4s"></label>
     <label>参数文件<input class="wide" id="meta" value="/target/experiment/strong/御剑问道/meta.json"></label>
     <label>seed<input id="seed" value="飞剑渡劫"></label>
     <label title="解出来的帧直接丢掉、不按时间播放，测整条流水线最快多快">只测速度<input id="bench" type="checkbox"></label>
@@ -57,7 +57,7 @@ function renderStats() {
     ['取像素', `${per(w?.copyMs ?? 0)} ms`, w ? `${w.path} · ${w.format} · ${w.size}` : ''],
     ['读方块', `${per(w?.readMs ?? 0)} ms`, '每帧'],
     ['纠错 + 解密', `${per(w?.openMs ?? 0)} ms`, '每帧'],
-    ['纠正字节', w ? (w.corrected / Math.max(1, w.carriers)).toFixed(1) : '–', w ? `每帧平均，最坏一个码字 ${w.worst}/16` : ''],
+    ['纠正字节', w ? (w.corrected / Math.max(1, w.carriers)).toFixed(1) : '–', w ? `每帧平均，最坏一个码字 ${w.worst}/${w.limit}，靠标可疑字节救回 ${w.rescued} 个码字` : ''],
     ['坏帧', w ? w.rs + w.auth : '–', w ? `纠错失败 ${w.rs} · 校验失败 ${w.auth}` : ''],
     ['载体帧', w?.carriers ?? '–', w ? `恢复出 ${w.records} 个隐藏帧，跳过 ${w.skipped}` : ''],
   ];

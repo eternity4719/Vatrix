@@ -10,7 +10,7 @@
 // scripts/experiment/video_modem_compare.sh.
 //
 // Per carrier frame: header + payload → AES-256-GCM (key from the seed via
-// PBKDF2, nonce from the frame index) → Reed–Solomon (255,223), 63 codewords
+// PBKDF2, nonce from the frame index) → Reed–Solomon (255,191), 63 codewords
 // interleaved across the frame, so one damaged area spreads over many of them.
 // Payload is a slice of one continuous stream of records, one per hidden
 // frame: [u32 length][u8 key?][u32 frame index][H.264 access unit, Annex B].
@@ -24,7 +24,10 @@ export const ROWS = HEIGHT / BLOCK;
 export const DATA_BLOCKS = COLUMNS * (ROWS - 1);
 export const CODED_CAPACITY = DATA_BLOCKS / 2;
 export const RS_N = 255;
-export const RS_K = 223;
+// 64 parity bytes, up to 32 byte errors per codeword: Bilibili's logged-in
+// 1080p tier settles at 6–8 % byte errors a frame after the first second
+// (2026-12-04), past what 32 parity bytes (6.3 %) can fix.
+export const RS_K = 191;
 export const CODEWORDS = Math.floor(CODED_CAPACITY / RS_N);
 export const CIPHER_BYTES = CODEWORDS * RS_K;
 const TAG = 16;
@@ -59,7 +62,7 @@ const mul = (a, b) => (a && b ? EXP[LOG[a] + LOG[b]] : 0);
 const div = (a, b) => (a ? EXP[(LOG[a] + 255 - LOG[b]) % 255] : 0);
 const NSYM = RS_N - RS_K;
 
-/** Generator with roots α^0..α^31, highest degree first. */
+/** Generator with roots α^0..α^(NSYM-1), highest degree first. */
 const GENERATOR = (() => {
   let g = [1];
   for (let i = 0; i < NSYM; i++) {
@@ -73,7 +76,7 @@ const GENERATOR = (() => {
   return Uint8Array.from(g);
 })();
 
-/** Systematic RS(255,223): 223 data bytes in, 255 out (data first). */
+/** Systematic RS(255,RS_K): RS_K data bytes in, 255 out (data first). */
 export function rsEncode(data) {
   const out = new Uint8Array(RS_N);
   out.set(data);
@@ -90,10 +93,12 @@ export function rsEncode(data) {
 }
 
 /**
- * Corrects up to 16 byte errors in place. Returns the number corrected, or -1
- * when the codeword is beyond repair.
+ * Corrects a codeword in place: e unknown byte errors plus the bytes at
+ * `erasures` (array indices of bytes known to be doubtful, right or wrong),
+ * as long as 2e + erasures ≤ NSYM. Returns the number of bytes changed, or -1
+ * when the codeword is beyond repair (the word may then be partly changed).
  */
-export function rsDecode(word) {
+export function rsDecode(word, erasures = []) {
   const syndromes = new Uint8Array(NSYM);
   let clean = true;
   for (let j = 0; j < NSYM; j++) {
@@ -103,19 +108,29 @@ export function rsDecode(word) {
     if (acc) clean = false;
   }
   if (clean) return 0;
-  // Berlekamp–Massey; polynomials lowest degree first.
-  let c = [1], b = [1], l = 0, m = 1, last = 1;
-  for (let n = 0; n < NSYM; n++) {
-    let d = syndromes[n];
-    for (let i = 1; i <= l; i++) d ^= mul(c[i] ?? 0, syndromes[n - i]);
+  const f = erasures.length;
+  if (f > NSYM) return -1;
+  // Erasure locator Γ(x) = Π(1 + X_j·x); polynomials lowest degree first.
+  let gamma = [1];
+  for (const i of erasures) {
+    const x = EXP[(RS_N - 1 - i) % 255];
+    const next = gamma.concat(0);
+    for (let k = 0; k < gamma.length; k++) next[k + 1] ^= mul(gamma[k], x);
+    gamma = next;
+  }
+  // Berlekamp–Massey started from Γ: finds the errata locator Λ = Γ·(error locator).
+  let c = gamma.slice(), b = gamma.slice(), l = f, m = 1, last = 1;
+  for (let n = f; n < NSYM; n++) {
+    let d = 0;
+    for (let i = 0; i < c.length && i <= n; i++) d ^= mul(c[i], syndromes[n - i]);
     if (!d) { m++; continue; }
     const scale = div(d, last);
     const next = c.slice();
     while (next.length < b.length + m) next.push(0);
     for (let i = 0; i < b.length; i++) next[i + m] ^= mul(scale, b[i]);
-    if (2 * l <= n) {
+    if (2 * l <= n + f) {
       b = c;
-      l = n + 1 - l;
+      l = n + 1 - l + f;
       last = d;
       m = 1;
     } else {
@@ -124,7 +139,7 @@ export function rsDecode(word) {
     c = next;
   }
   while (c.length > 1 && !c[c.length - 1]) c.pop();
-  if (c.length - 1 !== l || 2 * l > NSYM) return -1;
+  if (c.length - 1 !== l || 2 * l - f > NSYM) return -1;
   // Chien search: array index i holds the coefficient of x^(254-i).
   const positions = [];
   for (let i = 0; i < RS_N; i++) {
@@ -134,13 +149,14 @@ export function rsDecode(word) {
     if (!value) positions.push(i);
   }
   if (positions.length !== l) return -1;
-  // Forney with first root α^0: e = X·Ω(X⁻¹)/Λ'(X⁻¹), Ω = S·Λ mod x^32.
+  // Forney with first root α^0: e = X·Ω(X⁻¹)/Λ'(X⁻¹), Ω = S·Λ mod x^NSYM.
   const omega = new Uint8Array(NSYM);
   for (let i = 0; i < NSYM; i++) {
     let v = 0;
     for (let k = 0; k <= Math.min(i, c.length - 1); k++) v ^= mul(c[k], syndromes[i - k]);
     omega[i] = v;
   }
+  let changed = 0;
   for (const i of positions) {
     const power = RS_N - 1 - i;
     const x = EXP[power];
@@ -155,9 +171,11 @@ export function rsDecode(word) {
       }
     }
     if (!den) return -1;
-    word[i] ^= mul(x, div(num, den));
+    const magnitude = mul(x, div(num, den));
+    word[i] ^= magnitude;
+    if (magnitude) changed++;
   }
-  return positions.length;
+  return changed;
 }
 
 // ------------------------------------------------------------ frame layout
@@ -169,8 +187,8 @@ export function interleave(codewords) {
   return out;
 }
 
-export function deinterleave(coded) {
-  const words = Array.from({ length: CODEWORDS }, () => new Uint8Array(RS_N));
+export function deinterleave(coded, Type = Uint8Array) {
+  const words = Array.from({ length: CODEWORDS }, () => new Type(RS_N));
   for (let j = 0; j < CODEWORDS * RS_N; j++) words[j % CODEWORDS][Math.floor(j / CODEWORDS)] = coded[j];
   return words;
 }
@@ -259,17 +277,27 @@ export function readCarrier(planes) {
   }
   for (let i = 0; i < 4; i++) lumaMean[i] /= lumaCount[i];
   const lumaCut = [0, 1, 2].map((i) => (lumaMean[i] + lumaMean[i + 1]) / 2);
-  const uCut = (uMean[0] / uCount[0] + uMean[1] / uCount[1]) / 2;
-  const vCut = (vMean[0] / vCount[0] + vMean[1] / vCount[1]) / 2;
+  const lumaGap = Math.max(1, (lumaMean[3] - lumaMean[0]) / 3);
+  const [u0, u1] = [uMean[0] / uCount[0], uMean[1] / uCount[1]];
+  const [v0, v1] = [vMean[0] / vCount[0], vMean[1] / vCount[1]];
+  const uCut = (u0 + u1) / 2, vCut = (v0 + v1) / 2;
+  const uHalf = Math.max(1, Math.abs(u1 - u0) / 2), vHalf = Math.max(1, Math.abs(v1 - v0) / 2);
   const coded = new Uint8Array(CODED_CAPACITY);
+  // How sure each byte is: the smallest margin to a decision boundary among
+  // its two blocks' three values, in units of the level spacing.
+  const confidence = new Float32Array(CODED_CAPACITY).fill(Infinity);
   for (let d = 0; d < DATA_BLOCKS; d++) {
     const k = COLUMNS + d;
     const l = lumaAt[k];
     const level = l < lumaCut[0] ? 0 : l < lumaCut[1] ? 1 : l < lumaCut[2] ? 2 : 3;
     const nibble = (BITS_OF_LEVEL[level] << 2) | ((uAt[k] > uCut) << 1) | (vAt[k] > vCut);
     coded[d >> 1] |= d & 1 ? nibble : nibble << 4;
+    const margin = Math.min(
+      Math.min(Math.abs(l - lumaCut[0]), Math.abs(l - lumaCut[1]), Math.abs(l - lumaCut[2])) / lumaGap,
+      Math.abs(uAt[k] - uCut) / uHalf, Math.abs(vAt[k] - vCut) / vHalf);
+    confidence[d >> 1] = Math.min(confidence[d >> 1], margin);
   }
-  return { coded, levels: lumaMean };
+  return { coded, confidence, levels: lumaMean };
 }
 
 // ------------------------------------------------------------------ crypto
@@ -314,20 +342,35 @@ export async function sealCarrier(key, index, firstRecord, payload) {
   return interleave(words);
 }
 
+/** Erasure counts tried, in order, on a codeword that plain decoding cannot fix. */
+const ERASURE_STEPS = [16, 24, 32, 40, 48];
+
 /**
- * Coded bytes → { firstRecord, payload, corrected } or { failed: 'rs' | 'auth' }.
- * `corrected` counts the bytes the RS code fixed.
+ * Coded bytes (and, from readCarrier, how sure each one is) → { firstRecord,
+ * payload, corrected, worst, rescued } or { failed: 'rs' | 'auth' }.
+ * `corrected` counts the bytes the RS code fixed; `rescued` the codewords
+ * that only decoded with their least confident bytes marked as erasures.
  */
-export async function openCarrier(key, index, coded) {
+export async function openCarrier(key, index, coded, confidence = null) {
   const words = deinterleave(coded);
+  const sure = confidence && deinterleave(confidence, Float32Array);
   const cipher = new Uint8Array(CIPHER_BYTES);
-  let corrected = 0, worst = 0;
+  let corrected = 0, worst = 0, rescued = 0;
   for (let w = 0; w < CODEWORDS; w++) {
-    const fixed = rsDecode(words[w]);
+    let word = words[w].slice();
+    let fixed = rsDecode(word);
+    if (fixed < 0 && sure) {
+      const order = Array.from({ length: RS_N }, (_, i) => i).sort((a, b) => sure[w][a] - sure[w][b]);
+      for (const count of ERASURE_STEPS) {
+        word = words[w].slice();
+        fixed = rsDecode(word, order.slice(0, count));
+        if (fixed >= 0) { rescued++; break; }
+      }
+    }
     if (fixed < 0) return { failed: 'rs', corrected };
     corrected += fixed;
     worst = Math.max(worst, fixed);
-    cipher.set(words[w].subarray(0, RS_K), w * RS_K);
+    cipher.set(word.subarray(0, RS_K), w * RS_K);
   }
   let plain;
   try {
@@ -337,7 +380,7 @@ export async function openCarrier(key, index, coded) {
   }
   const view = new DataView(plain.buffer);
   if (view.getUint32(0, true) !== index) return { failed: 'auth', corrected };
-  return { firstRecord: view.getUint32(4, true), payload: plain.subarray(HEADER), corrected, worst };
+  return { firstRecord: view.getUint32(4, true), payload: plain.subarray(HEADER), corrected, worst, rescued };
 }
 
 // ---------------------------------------------------------- record stream

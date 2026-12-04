@@ -3,7 +3,7 @@
 // posts its frames (VideoFrame, transferred) to the page: at most FRAMES_OUT
 // decoded at a time, with up to RECORDS_AHEAD compressed frames buffered.
 import { demuxFmp4 } from './fmp4.js';
-import { HEIGHT, RecordReader, WIDTH, deriveKey, openCarrier, readCarrier } from './strong.js';
+import { HEIGHT, RS_K, RS_N, RecordReader, WIDTH, deriveKey, openCarrier, readCarrier } from './strong.js';
 
 const FRAMES_OUT = 4;
 const RECORDS_AHEAD = 90;
@@ -26,7 +26,7 @@ self.onmessage = ({ data }) => {
 };
 
 const stats = {
-  carriers: 0, corrected: 0, worst: 0, rs: 0, auth: 0, records: 0, skipped: 0, hidden: 0,
+  carriers: 0, corrected: 0, worst: 0, limit: (RS_N - RS_K) / 2, rescued: 0, rs: 0, auth: 0, records: 0, skipped: 0, hidden: 0,
   copyMs: 0, readMs: 0, openMs: 0, path: '', format: '', size: '', windowStart: 0, windowCarriers: 0, fps: 0,
 };
 
@@ -127,9 +127,9 @@ async function start({ carrierUrl, meta, seed }) {
     let planes;
     try { planes = await planesOf(frame); } finally { frame.close(); }
     const t1 = performance.now();
-    const { coded } = readCarrier(planes);
+    const { coded, confidence } = readCarrier(planes);
     const t2 = performance.now();
-    const opened = await openCarrier(key, index, coded);
+    const opened = await openCarrier(key, index, coded, confidence);
     const t3 = performance.now();
     stats.copyMs += t1 - t0;
     stats.readMs += t2 - t1;
@@ -144,6 +144,7 @@ async function start({ carrierUrl, meta, seed }) {
     }
     stats.corrected += opened.corrected;
     stats.worst = Math.max(stats.worst, opened.worst);
+    stats.rescued += opened.rescued;
     for (const record of reader.push(index, opened.firstRecord, opened.payload)) {
       stats.records++;
       if (needKey && !record.key) { stats.skipped++; continue; }
