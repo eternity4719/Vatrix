@@ -8,7 +8,7 @@
 
 画面切块打乱、声音频谱翻转，传到哔哩哔哩或 YouTube 后，平台和路人看到的只是一片方块、听到的是听不懂的声音；<br>
 观众装上 Vatrix 油猴脚本，打开播放页就会在浏览器里实时还原，画面和声音都回来。<br>
-想要真正的加密，可以用<a href="#-高强度加密试验">高强度加密</a>：整个视频和声音用 seed 加密成数据方块，没有 seed 谁也解不开。
+想要真正的加密，可以用<a href="#-高强度加密">高强度加密</a>：整个视频和声音用 seed 加密成数据方块，没有 seed 谁也解不开。
 
 [![Release](https://img.shields.io/github/v/release/eternity4719/Vatrix?style=for-the-badge&color=3b82f6&label=最新版本)](https://github.com/eternity4719/Vatrix/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/eternity4719/Vatrix/total?style=for-the-badge&color=6366f1&label=下载)](https://github.com/eternity4719/Vatrix/releases)
@@ -86,7 +86,7 @@ flowchart LR
 - 完成后一键「看还原效果」「复制观看参数」
 - 支持竖拍视频、HDR（自动关闭反色）、显卡编码（超 4K 宽自动改用 CPU）
 - 可暂停、可取消，失败或取消不会留下半截文件
-- 高强度加密（试验）：整个视频和声音加密成数据方块，见[下文](#-高强度加密试验)
+- 高强度加密：整个视频和声音加密成数据方块，见[下文](#-高强度加密)
 
 </td>
     <td width="50%" valign="top">
@@ -117,12 +117,12 @@ vatrix scramble 视频.mp4 -o out --random-seed --cpu
 vatrix restore  视频.vatrix-t40m0-inv.mp4  # 还原，参数从片头二维码读
 vatrix restore  下载的.mp4 --width 1920 --height 1080 --tile 40 --invert --audio --seed 你的seed
 vatrix probe    视频.mp4 --json           # 查看视频信息和读到的参数
-vatrix scramble 视频.mp4 --strong        # 高强度加密（试验），见下一节
+vatrix scramble 视频.mp4 --strong        # 高强度加密，见下一节
 ```
 
 输出文件路径打印到标准输出，进度和提示在标准错误；`Ctrl+C` 取消时不留半截文件，退出码 130。各子命令的 `--help` 列出全部选项。
 
-## 🔒 高强度加密（试验）
+## 🔒 高强度加密
 
 打乱方块只是把画面挪了位置，每个方块里的内容还在，放大细看或用程序拼回去都有可能。高强度加密不切方块：
 把整个视频（和声音）压缩后用 seed 加密，再画成满屏的数据方块上传。没有 seed，从画面里读不出任何东西。
@@ -156,7 +156,7 @@ vatrix scramble 视频.mp4 --strong        # 高强度加密（试验），见�
 分两种。默认的打乱方块不是加密，是可逆的打乱：拿到参数的人都能还原，作用是让画面和声音在平台上看不出、听不出原来的内容；
 方块里的画面还在，用程序拼回去也有可能。
 
-[高强度加密](#-高强度加密试验)是真加密：视频和声音压缩后用 AES-256-GCM 加密，密钥由 seed 经 PBKDF2 算出，每个视频的盐随机。
+[高强度加密](#-高强度加密)是真加密：视频和声音压缩后用 AES-256-GCM 加密，密钥由 seed 经 PBKDF2 算出，每个视频的盐随机。
 没有 seed 就解不开；用 38 位随机数字的 seed，全世界的显卡一起试也要远超宇宙年龄的时间。
 </details>
 

@@ -74,7 +74,7 @@ struct ScrambleArgs {
     /// 只用 CPU 编码（libx264），不用显卡
     #[arg(long)]
     cpu: bool,
-    /// 高强度加密（试验）：画面和声音压缩加密后画成数据方块，没有 seed 谁也看不到内容；
+    /// 高强度加密：画面和声音压缩加密后画成数据方块，没有 seed 谁也看不到内容；
     /// 画质降到约 2.5 Mbps，观众要登录 B 站。不给 seed 时自动生成 38 位随机 seed
     #[arg(long, conflicts_with_all = ["tile", "margin", "no_invert", "no_audio", "no_intro", "cpu"])]
     strong: bool,

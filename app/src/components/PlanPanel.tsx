@@ -252,11 +252,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
       )}
       {!locked && !manual && (
         <Switch
-          title={
-            <>
-              高强度加密 <Badge>试验</Badge>
-            </>
-          }
+          title="高强度加密"
           description="画面和声音整个压缩加密成数据方块，没有 seed 谁也看不到内容；画质降到约 2.5 Mbps，观众要登录 B 站才能看"
           checked={settings.strong}
           onChange={(on) =>
