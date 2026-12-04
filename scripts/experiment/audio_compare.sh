@@ -35,6 +35,9 @@
 # hides as much as the mirror and ties the audio to the seed, at ~6 dB SNR on
 # speech and a narrow band of damage at each edge; whether that is audible
 # decides it, see the WAVs.
+# Listened 2026-12-04: a familiar song is recognisable after every variant
+# alike (rhythm and melody contour survive any frequency-only scramble), so
+# the seeded variants buy nothing over the mirror. Format unchanged.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
