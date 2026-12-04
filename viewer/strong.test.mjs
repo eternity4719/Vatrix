@@ -91,7 +91,7 @@ test('seal and open a carrier, and reject the wrong seed', async () => {
 
 test('records survive the carrier split and resync after a lost carrier', () => {
   const units = Array.from({ length: 40 }, (_, index) => ({
-    index, key: index % 10 === 0, data: Uint8Array.from({ length: 3000 + index * 211 }, (_, i) => (i + index) & 255),
+    index, key: index % 10 === 0, audio: index % 3 === 1, data: Uint8Array.from({ length: 3000 + index * 211 }, (_, i) => (i + index) & 255),
   }));
   const { stream, starts } = packRecords(units);
   const count = Math.ceil(stream.length / PAYLOAD_BYTES) + 1;
@@ -105,7 +105,11 @@ test('records survive the carrier split and resync after a lost carrier', () => 
   const indices = got.map((r) => r.index);
   assert.equal(indices[0], 0);
   assert.equal(indices.at(-1), 39);
-  for (const r of got) assert.deepEqual(r.data, units[r.index].data);
+  for (const r of got) {
+    assert.deepEqual(r.data, units[r.index].data);
+    assert.equal(r.audio, units[r.index].audio);
+    assert.equal(r.key, units[r.index].key);
+  }
   assert.ok(indices.length < 40, 'the records around the lost carrier are gone');
   assert.ok(carrierSlice(stream, starts, count + 5).firstRecord === NO_RECORD);
 });

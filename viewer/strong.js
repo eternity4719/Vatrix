@@ -12,8 +12,11 @@
 // Per carrier frame: header + payload → AES-256-GCM (key from the seed via
 // PBKDF2, nonce from the frame index) → Reed–Solomon (255,191), 63 codewords
 // interleaved across the frame, so one damaged area spreads over many of them.
-// Payload is a slice of one continuous stream of records, one per hidden
-// frame: [u32 length][u8 key?][u32 frame index][H.264 access unit, Annex B].
+// Payload is a slice of one continuous stream of records, in time order: one
+// per hidden video frame and one per audio packet,
+// [u32 length][u8 flags: 1 = keyframe, 2 = audio][u32 index][data]:
+// an H.264 access unit (Annex B) indexed by frame, or a 20 ms Opus packet
+// (48 kHz stereo) indexed by packet.
 import { seedFromText } from './vatrix.js';
 
 export const WIDTH = 1920;
@@ -35,6 +38,8 @@ export const PLAIN_BYTES = CIPHER_BYTES - TAG;
 const HEADER = 8;
 export const PAYLOAD_BYTES = PLAIN_BYTES - HEADER;
 export const NO_RECORD = 0xffffffff;
+/** Audio packets: 20 ms of 48 kHz Opus each. */
+export const AUDIO_PACKET_MS = 20;
 const RECORD_HEADER = 9;
 const PBKDF2_ITERATIONS = 200_000;
 
@@ -412,7 +417,7 @@ export function packRecords(units) {
   for (const unit of units) {
     starts.push(at);
     view.setUint32(at, unit.data.length, true);
-    stream[at + 4] = unit.key ? 1 : 0;
+    stream[at + 4] = (unit.key ? 1 : 0) | (unit.audio ? 2 : 0);
     view.setUint32(at + 5, unit.index, true);
     stream.set(unit.data, at + RECORD_HEADER);
     at += RECORD_HEADER + unit.data.length;
@@ -471,7 +476,8 @@ export class RecordReader {
       if (length === 0) { at = joined.length; break; } // filler after the stream's end
       if (at + RECORD_HEADER + length > joined.length) break;
       records.push({
-        key: joined[at + 4] === 1,
+        key: (joined[at + 4] & 1) !== 0,
+        audio: (joined[at + 4] & 2) !== 0,
         index: view.getUint32(at + 5, true),
         data: joined.slice(at + RECORD_HEADER, at + RECORD_HEADER + length),
       });

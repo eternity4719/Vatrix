@@ -1,11 +1,12 @@
-// High-strength picture, prototype encoder: a clip → hidden H.264 stream →
-// encrypted, RS-coded carrier frames (viewer/strong.js) → carrier.mp4 as the
-// app would upload it (x264 crf 16, AAC silence), plus a fragmented,
-// video-only copy for viewer/strong.html and meta.json with what the player
-// needs besides the seed. Production belongs in the Rust pipeline; this only
-// exists to try the format in browsers.
+// High-strength picture and sound, prototype encoder: a clip → hidden H.264
+// stream plus Opus 64k sound, interleaved → encrypted, RS-coded carrier frames
+// (viewer/strong.js) → carrier.mp4 as the app would upload it (x264 crf 16,
+// AAC silence: the real sound only travels inside the picture), plus a
+// fragmented, video-only copy for viewer/strong.html and meta.json with what
+// the player needs besides the seed. Production belongs in the Rust pipeline;
+// this only exists to try the format in browsers.
 //
-// Usage: node scripts/experiment/strong_encode.mjs <source> <seed> [seconds 30] [start 0] [kbps 3000]
+// Usage: node scripts/experiment/strong_encode.mjs <source> <seed> [seconds 30] [start 0] [kbps 2500]
 // Output: target/experiment/strong/<source name>/
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -14,15 +15,16 @@ import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  HEIGHT, PAYLOAD_BYTES, WIDTH, carrierSlice, deriveKey, packRecords, paintCarrier, sealCarrier,
+  AUDIO_PACKET_MS, HEIGHT, PAYLOAD_BYTES, WIDTH, carrierSlice, deriveKey, packRecords, paintCarrier, sealCarrier,
 } from '../../viewer/strong.js';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const FFMPEG = join(ROOT, 'tools', 'ffmpeg', 'ffmpeg.exe');
 const FPS = 30;
 const THREADS = '6';
+const AUDIO_KBPS = 64;
 
-const [source, seed, seconds = '30', start = '0', kbps = '3000'] = process.argv.slice(2);
+const [source, seed, seconds = '30', start = '0', kbps = '2500'] = process.argv.slice(2);
 if (!source || !seed) {
   console.error('usage: node scripts/experiment/strong_encode.mjs <source> <seed> [seconds] [start] [kbps]');
   process.exit(2);
@@ -70,9 +72,36 @@ for (let n = 0; n < nals.length; n++) {
 }
 if (!units.length || !units[0].key) throw new Error('the hidden stream must start with a keyframe');
 
+// 1b. The sound: Opus, 20 ms packets, out of an Ogg file (the first two packets are its headers).
+run(['-ss', start, '-t', seconds, '-i', source, '-vn', '-ac', '2', '-ar', '48000',
+  '-c:a', 'libopus', '-b:a', `${AUDIO_KBPS}k`, '-frame_duration', String(AUDIO_PACKET_MS), '-application', 'audio',
+  '-f', 'ogg', join(out, 'hidden.ogg')]);
+const ogg = readFileSync(join(out, 'hidden.ogg'));
+const packets = [];
+let partial = [];
+for (let at = 0; at + 27 <= ogg.length;) {
+  if (ogg.toString('latin1', at, at + 4) !== 'OggS') throw new Error('broken Ogg page');
+  const segments = ogg[at + 26];
+  let body = at + 27 + segments;
+  for (let s = 0; s < segments; s++) {
+    const lace = ogg[at + 27 + s];
+    partial.push(ogg.subarray(body, body + lace));
+    body += lace;
+    if (lace < 255) {
+      packets.push(Buffer.concat(partial));
+      partial = [];
+    }
+  }
+  at = body;
+}
+const audio = packets.slice(2).map((data, index) => ({ index, key: true, audio: true, data }));
+// One stream in time order, sound first at equal times so it is never behind the picture.
+const timeOf = (u) => (u.audio ? u.index * AUDIO_PACKET_MS / 1000 : u.index / FPS);
+const records = [...units, ...audio].sort((a, b) => timeOf(a) - timeOf(b) || Number(b.audio) - Number(a.audio));
+
 // 2. Carriers: one stream, cut into equal payloads; as many carriers as hidden
 // frames at least, so the carrier runs as long as the clip.
-const { stream, starts } = packRecords(units);
+const { stream, starts } = packRecords(records);
 const carriers = Math.max(Math.ceil(stream.length / PAYLOAD_BYTES), units.length);
 const salt = new Uint8Array(randomBytes(16));
 const key = await deriveKey(seed, salt);
@@ -97,7 +126,7 @@ run(['-i', join(out, 'carrier.mp4'), '-an', '-c', 'copy', '-movflags', 'frag_key
 
 const meta = {
   version: 1, fps: FPS, width: WIDTH, height: HEIGHT, codec,
-  salt: Buffer.from(salt).toString('hex'), frames: units.length, carriers,
+  salt: Buffer.from(salt).toString('hex'), frames: units.length, audioPackets: audio.length, audioKbps: AUDIO_KBPS, carriers,
   hiddenKbps: Math.round(stream.length * 8 / (units.length / FPS) / 1000),
   carrierKbps: Math.round(PAYLOAD_BYTES * 8 * FPS / 1000),
 };

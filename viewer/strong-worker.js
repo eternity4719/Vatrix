@@ -10,7 +10,7 @@
 //
 // Messages in:  start { source, meta, seed, from } · seek { time } · consumed { count } · stop
 //   source is { kind: 'file', url } or { kind: 'dash', urls, init: 'a-b', index: 'c-d', referrer }
-// Messages out: loaded · frame { frame, index, ahead } · stats · done · error
+// Messages out: loaded · frame { frame, index, ahead } · audio { index, data } · stats · done · error
 import { parseFragments, parseInit, parseSidx, scanFragments } from './fmp4.js';
 import { HEIGHT, RS_K, RS_N, RecordReader, WIDTH, correctCarrier, decryptCarrier, deriveKey, readCarrier } from './strong.js';
 
@@ -23,7 +23,7 @@ const sleep = () => new Promise((ok) => { wake = ok; setTimeout(ok, 10); });
 const poke = () => { const w = wake; wake = null; w?.(); };
 
 const stats = {
-  carriers: 0, corrected: 0, worst: 0, limit: (RS_N - RS_K) / 2, rescued: 0, rs: 0, auth: 0, records: 0, skipped: 0, hidden: 0,
+  carriers: 0, corrected: 0, worst: 0, limit: (RS_N - RS_K) / 2, rescued: 0, rs: 0, auth: 0, records: 0, audio: 0, skipped: 0, hidden: 0,
   copyMs: 0, readMs: 0, openMs: 0, path: '', format: '', size: '', windowStart: 0, windowCarriers: 0, fps: 0, ahead: 0, fetchMs: 0,
 };
 
@@ -238,6 +238,12 @@ function createPlayer({ source, meta, seed }) {
         stats.worst = Math.max(stats.worst, result.worst);
         stats.rescued += result.rescued;
         for (const record of reader.push(index, result.firstRecord, result.payload)) {
+          if (record.audio) {
+            // Small and independently decodable: straight to the page, which keeps its own few seconds.
+            stats.audio++;
+            self.postMessage({ type: 'audio', index: record.index, data: record.data }, [record.data.buffer]);
+            continue;
+          }
           stats.records++;
           if (needKey && !record.key) { stats.skipped++; continue; }
           needKey = false;

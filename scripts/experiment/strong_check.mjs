@@ -23,7 +23,7 @@ const decoder = spawn(FFMPEG, ['-v', 'error', '-i', file, '-an', '-vf', `scale=$
   '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-'], { stdio: ['ignore', 'pipe', 'inherit'] });
 const size = WIDTH * HEIGHT * 3 / 2;
 const reader = new RecordReader();
-const stats = { frames: 0, corrected: 0, worst: 0, rescued: 0, rs: 0, auth: 0, records: 0, keys: 0, ms: 0 };
+const stats = { frames: 0, corrected: 0, worst: 0, rescued: 0, audio: 0, rs: 0, auth: 0, records: 0, keys: 0, ms: 0 };
 let pending = Buffer.alloc(0);
 const frames = [];
 decoder.stdout.on('data', (chunk) => {
@@ -55,10 +55,11 @@ for (let index = 0; index < frames.length; index++) {
   stats.worst = Math.max(stats.worst, opened.worst);
   stats.rescued += opened.rescued;
   for (const record of reader.push(index, opened.firstRecord, opened.payload)) {
+    if (record.audio) { stats.audio++; continue; }
     stats.records++;
     if (record.key) stats.keys++;
   }
 }
 console.log(`${file}: ${stats.frames} carriers, RS fixed ${stats.corrected} bytes (${(stats.corrected / stats.frames).toFixed(1)}/frame, ` +
   `worst codeword ${stats.worst}/${(RS_N - RS_K) / 2}, ${stats.rescued} codewords rescued by erasures), RS failed ${stats.rs}, auth failed ${stats.auth}, ` +
-  `records ${stats.records}/${meta.frames}, ${(stats.ms / stats.frames).toFixed(1)} ms/frame`);
+  `records ${stats.records}/${meta.frames}, audio packets ${stats.audio}/${meta.audioPackets ?? 0}, ${(stats.ms / stats.frames).toFixed(1)} ms/frame`);

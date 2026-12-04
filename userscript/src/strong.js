@@ -7,11 +7,15 @@
  *
  * Until the intro QR carries it, the description says what the player needs
  * besides the seed: `Vatrix高强度 salt=<32 hex> codec=avc1.xxxxxx fps=30`,
- * optionally with `seed=…`.
+ * optionally with `audio=opus` (the sound travels in the same stream; the
+ * upload's own audio track is silence) and `seed=…`.
  */
 
 const STRONG_MARK = /Vatrix\s*高强度\s+salt\s*[:：=]\s*([0-9a-f]{32})\s+codec\s*[:：=]\s*(avc1\.[0-9a-f]{6})\s+fps\s*[:：=]\s*([0-9]+)/iu;
 const STRONG_SEED = /\bseed\s*[:：=]\s*([^\s，,；;]+)/iu;
+const STRONG_AUDIO = /\baudio\s*[:：=]\s*opus\b/iu;
+/** Opus packets in the stream: 20 ms, 48 kHz stereo (viewer/strong.js AUDIO_PACKET_MS). */
+const PACKET_SECONDS = 0.02;
 
 /** The high-strength parameters in a description, or null for any other video. */
 export function strongMeta(text) {
@@ -19,7 +23,114 @@ export function strongMeta(text) {
   if (!match) return null;
   return {
     salt: match[1].toLowerCase(), codec: match[2].toLowerCase(), fps: Number(match[3]),
-    width: 1920, height: 1080, seed: STRONG_SEED.exec(text)?.[1] ?? null,
+    width: 1920, height: 1080, seed: STRONG_SEED.exec(text)?.[1] ?? null, audio: STRONG_AUDIO.test(text),
+  };
+}
+
+/**
+ * Plays the hidden sound: Opus packets from the worker, decoded with
+ * WebCodecs, each scheduled on an AudioContext at the time the video's clock
+ * says. Follows pause, seek, speed, volume and mute of the video; re-anchors
+ * when the two clocks drift apart.
+ */
+function createStrongAudio(video, signal, report) {
+  const context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+  const gain = context.createGain();
+  gain.connect(context.destination);
+  const decoded = new Map(); // packet index → AudioBuffer
+  const playing = new Map(); // packet index → its source node
+  let anchor = null; // context time at which the video's time 0 would play, at the current rate
+  let warned = false;
+
+  const decoder = new AudioDecoder({
+    output: (data) => {
+      const index = Math.round(data.timestamp / 1e6 / PACKET_SECONDS);
+      const buffer = context.createBuffer(data.numberOfChannels, data.numberOfFrames, data.sampleRate);
+      for (let channel = 0; channel < data.numberOfChannels; channel++) {
+        const plane = new Float32Array(data.numberOfFrames);
+        data.copyTo(plane, { planeIndex: channel, format: 'f32-planar' });
+        buffer.copyToChannel(plane, channel);
+      }
+      data.close();
+      decoded.set(index, buffer);
+      schedule(index);
+    },
+    error: (e) => report(`高强度声音解码出错：${e.message}`, true),
+  });
+  const configure = () => decoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2 });
+  configure();
+
+  const volume = () => { gain.gain.value = video.muted ? 0 : video.volume; };
+  function schedule(index) {
+    if (anchor === null || playing.has(index)) return;
+    const buffer = decoded.get(index);
+    const rate = video.playbackRate;
+    const when = anchor + index * PACKET_SECONDS / rate;
+    const late = context.currentTime - when;
+    if (late * rate >= buffer.duration) return; // already past
+    const node = context.createBufferSource();
+    node.buffer = buffer;
+    node.playbackRate.value = rate;
+    node.connect(gain);
+    node.start(Math.max(when, context.currentTime), Math.max(0, late * rate));
+    node.onended = () => { playing.delete(index); decoded.delete(index); };
+    playing.set(index, node);
+  }
+  function silence() {
+    for (const node of playing.values()) {
+      node.onended = null;
+      node.stop();
+    }
+    playing.clear();
+    anchor = null;
+  }
+  function anchorNow() {
+    silence();
+    if (video.paused || video.seeking || video.readyState < 3) return;
+    void context.resume().then(() => {
+      if (context.state !== 'running' && !warned) {
+        warned = true;
+        report('高强度：浏览器还没允许出声，点一下页面就有声音了。', true);
+      }
+    });
+    anchor = context.currentTime + 0.05 - video.currentTime / video.playbackRate;
+    for (const index of [...decoded.keys()].sort((a, b) => a - b)) schedule(index);
+  }
+  const on = (name, handler) => video.addEventListener(name, handler, { signal });
+  for (const name of ['playing', 'ratechange']) on(name, anchorNow);
+  for (const name of ['pause', 'waiting']) on(name, silence);
+  on('volumechange', volume);
+  document.addEventListener('pointerdown', () => { void context.resume().then(() => { if (anchor === null) anchorNow(); }); }, { signal });
+  // The two clocks drift; a tenth of a second is audible against lips, so re-anchor before that.
+  const drift = setInterval(() => {
+    for (const index of decoded.keys()) if (index * PACKET_SECONDS < video.currentTime - 2) decoded.delete(index);
+    if (anchor === null) {
+      if (!video.paused && !video.seeking && video.readyState >= 3) anchorNow();
+      return;
+    }
+    const heard = (context.currentTime - anchor) * video.playbackRate;
+    if (Math.abs(heard - video.currentTime) > 0.06) anchorNow();
+  }, 500);
+  volume();
+
+  return {
+    push(index, data) {
+      if (index * PACKET_SECONDS < video.currentTime - 0.5) return; // behind the playhead (after a seek)
+      decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: index * PACKET_SECONDS * 1e6, duration: PACKET_SECONDS * 1e6, data }));
+    },
+    /** A seek: everything buffered belongs to the old position. */
+    clear() {
+      silence();
+      decoded.clear();
+      decoder.reset();
+      configure();
+    },
+    destroy() {
+      clearInterval(drift);
+      silence();
+      if (decoder.state !== 'closed') decoder.close();
+      void context.close();
+    },
   };
 }
 
@@ -78,6 +189,7 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
   let problem = '';
   let carriersAtProblem = 0;
   const listeners = new AbortController();
+  const sound = meta.audio ? createStrongAudio(video, listeners.signal, report) : null;
 
   const release = (frame) => { frame.close(); consumed++; };
   const flush = () => {
@@ -96,6 +208,8 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
     }
     if (data.type === 'frame') {
       queue.push({ frame: data.frame, index: data.index });
+    } else if (data.type === 'audio') {
+      sound?.push(data.index, data.data);
     } else if (data.type === 'stats') {
       stats = data.stats;
       if (problem && stats.carriers > carriersAtProblem) problem = '';
@@ -118,6 +232,7 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
   // A seek restarts the worker at the new time; frames it already sent are stale.
   video.addEventListener('seeking', () => {
     clearQueue();
+    sound?.clear();
     worker.postMessage({ type: 'seek', time: video.currentTime });
   }, { signal: listeners.signal });
 
@@ -152,6 +267,7 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
       if (destroyed) return;
       destroyed = true;
       listeners.abort();
+      sound?.destroy();
       worker.postMessage({ type: 'stop' });
       worker.terminate();
       URL.revokeObjectURL(workerUrl);
