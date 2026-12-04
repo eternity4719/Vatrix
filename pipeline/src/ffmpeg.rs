@@ -366,6 +366,8 @@ pub struct VideoInfo {
     audio_codecs: Vec<String>,
     color: ColorTags,
     pub hint: Option<PlanHint>,
+    /// A high-strength upload (version-2 intro): only the browser script plays it.
+    pub strong: bool,
 }
 
 pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
@@ -427,6 +429,7 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
         .and_then(|n| n.parse::<u64>().ok())
         .unwrap_or_else(|| (duration * fps).round() as u64);
     let tagged = text(&json["format"]["tags"]["comment"]).and_then(|c| parse_hint(&c));
+    let mut strong = false;
     let hint = match tagged {
         // The tag leaves the seed out on purpose; an intro may still carry it,
         // and a file passed on untouched keeps both.
@@ -437,7 +440,11 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
             Some(hint)
         }
         Some(hint) => Some(hint),
-        None => read_intro(tools, path).map(PlanHint::from),
+        // No tag: the intro frame says, as a tile plan or as a high-strength upload.
+        None => intro_frame(tools, path).and_then(|(w, h, luma)| {
+            strong = intro::read_strong_frame(w, h, &luma).is_some();
+            intro::read_frame(w, h, &luma).map(PlanHint::from)
+        }),
     }
     // Someone else's file: geometry it cannot really have is no hint at all.
     .filter(|h| check_geometry(h.width, h.height, h.tile, h.margin).is_ok());
@@ -462,6 +469,7 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
             transfer: text(&video["color_transfer"]),
         },
         hint,
+        strong,
     })
 }
 
@@ -537,6 +545,12 @@ fn flag(value: usize) -> Option<bool> {
 /// Decodes one frame from the middle of the intro window as greyscale and
 /// looks for the header QR code in it. `None` when there is no readable code.
 pub fn read_intro(tools: &Tools, path: &str) -> Option<IntroHeader> {
+    let (width, height, luma) = intro_frame(tools, path)?;
+    intro::read_frame(width, height, &luma)
+}
+
+/// The middle of the intro window as greyscale, at most 960 wide: (width, height, luma).
+fn intro_frame(tools: &Tools, path: &str) -> Option<(usize, usize, Vec<u8>)> {
     let seconds = intro::INTRO_SECONDS / 2.0;
     let output = command(&tools.ffmpeg)
         .args(["-v", "error", "-ss", &format!("{seconds:.3}"), "-i", path])
@@ -579,7 +593,7 @@ pub fn read_intro(tools: &Tools, path: &str) -> Option<IntroHeader> {
     if height == 0 || (src_h as f64 / src_w as f64 - height as f64 / width as f64).abs() > 0.05 {
         return None;
     }
-    intro::read_frame(width, height, &output.stdout)
+    Some((width, height, output.stdout))
 }
 
 /// One frame of `path` at `seconds`, as PNG bytes scaled to at most 480px tall.

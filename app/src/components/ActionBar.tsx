@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { styled } from "@linaria/react";
 
-import { type JobResult, type Mode, type Progress, describeAudio } from "../ipc";
+import { type JobResult, type Mode, type Progress, type StrongJobResult, describeAudio } from "../ipc";
 import { Button, ProgressBar } from "./ui";
 
 export interface JobState {
@@ -12,7 +12,8 @@ export interface JobState {
   paused: boolean;
   mode: Mode | null;
   progress: Progress | null;
-  result: JobResult | null;
+  /** A tile job's result, or a high-strength one's (which has a `salt`). */
+  result: JobResult | StrongJobResult | null;
   error: string | null;
   /** Stopped by the user: no output, and nothing went wrong. */
   cancelled: boolean;
@@ -158,6 +159,8 @@ interface Props {
   outputDir: string;
   onOutputDir: (dir: string) => void;
   canRun: boolean;
+  /** Why the loaded file cannot be processed here at all, shown in place of the usual hint. */
+  blocked: string | null;
   /** The loaded file carries Vatrix parameters, so it can only be restored. */
   scrambled: boolean;
   job: JobState;
@@ -210,7 +213,7 @@ function formatDuration(seconds: number): string {
 }
 
 /** Where results go, how the current job is doing, and the two things the app does. */
-export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, share, onRun, onPause, onCancel, onPreview }: Props) {
+export function ActionBar({ outputDir, onOutputDir, canRun, blocked, scrambled, job, share, onRun, onPause, onCancel, onPreview }: Props) {
   const rate = useRate(job);
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
   useEffect(() => setCopied("idle"), [share]);
@@ -258,6 +261,26 @@ export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, shar
         {verb}失败：{job.error}
       </div>
     );
+  } else if (job.result && "salt" in job.result) {
+    const result = job.result;
+    const sound = result.audio ? "声音一起加密" : result.audio_mirror ? "声音频谱翻转" : "原视频没有声音";
+    status = (
+      <div className="line">
+        <span className="done">✓ 高强度加密完成</span>
+        <span className="text" title={result.output}>
+          {result.frames} 帧 · 隐藏视频约 {result.hidden_kbps} kbps · {sound}
+        </span>
+        {/* The desktop player cannot decrypt it; only the browser script plays it. */}
+        {share && (
+          <Button variant="ghost" size="small" title={share} onClick={copyShare}>
+            {copied === "done" ? "已复制" : copied === "failed" ? "复制失败" : "复制观看说明"}
+          </Button>
+        )}
+        <Button variant="ghost" size="small" onClick={() => revealItemInDir(result.output)}>
+          打开文件夹
+        </Button>
+      </div>
+    );
   } else if (job.result) {
     const result = job.result;
     status = (
@@ -284,7 +307,9 @@ export function ActionBar({ outputDir, onOutputDir, canRun, scrambled, job, shar
       </div>
     );
   } else {
-    const hint = !canRun
+    const hint = blocked
+      ? blocked
+      : !canRun
       ? "先在左侧选择一个视频"
       : scrambled
         ? "这是加密过的视频，参数已读出，点「解密还原」"

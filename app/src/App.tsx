@@ -7,7 +7,18 @@ import { MARGIN_RANGE, PlanPanel, type PlanSettings, snapToRange, tileStops } fr
 import { nearestStop } from "./components/ui";
 import { SourcePanel } from "./components/SourcePanel";
 import { TitleBar } from "./components/TitleBar";
-import { type FramePair, type Mode, type VideoInfo, cancelJob, initialFile, probeVideo, runJob, setJobPaused } from "./ipc";
+import {
+  type FramePair,
+  type Mode,
+  STRONG_VIDEO_KBPS,
+  type VideoInfo,
+  cancelJob,
+  initialFile,
+  probeVideo,
+  runJob,
+  runStrongJob,
+  setJobPaused,
+} from "./ipc";
 import defaultSettings from "./default-settings.json";
 import { shareText } from "@vatrix/settings";
 import { ProgressBarStatus, UserAttentionType, getCurrentWindow } from "@tauri-apps/api/window";
@@ -199,8 +210,21 @@ function App() {
     // A file restored by hand has no tag to say so; its intro switch does.
     const inputIntro = info?.hint ? info.hint.intro_ms / 1000 : manual && plan.intro ? INTRO_SECONDS : 0;
     setOutputOffset(mode === "scramble" ? (plan.intro ? INTRO_SECONDS : 0) : -inputIntro);
+    const onProgress = (progress: JobState["progress"]) => setJob((current) => ({ ...current, progress }));
     try {
-      const pending = runJob(
+      const pending = mode === "scramble" && plan.strong
+        ? runStrongJob(
+          {
+            input: file,
+            outputDir: settings.outputDir,
+            seed: plan.seed,
+            seedInIntro: plan.seedInIntro,
+            videoKbps: STRONG_VIDEO_KBPS,
+            audioInStream: plan.strongAudio,
+          },
+          onProgress,
+        )
+        : runJob(
         {
           input: file,
           outputDir: settings.outputDir,
@@ -218,7 +242,7 @@ function App() {
           audioMs: mode === "restore" ? plan.audioMs : 0,
           audioMirror: plan.audio,
         },
-        (progress) => setJob((current) => ({ ...current, progress })),
+        onProgress,
         setLive,
       );
       jobSettled.current = pending.then(
@@ -248,13 +272,16 @@ function App() {
   // What a viewer needs for the file just scrambled, as it was actually made.
   const result = job.result;
   const share =
-    job.mode === "scramble" && result && jobPlan
-      ? shareText({
-          ...jobPlan,
-          invert: jobPlan.invert && !result.invert_off_for_hdr,
-          audioMirror: result.audio_mirror,
-        }).text
-      : null;
+    job.mode !== "scramble" || !result || !jobPlan
+      ? null
+      : "salt" in result
+        ? // High strength: the intro carries everything but, perhaps, the seed.
+          `Vatrix 高强度加密视频：装好浏览器插件后在 B 站登录观看${jobPlan.seedInIntro ? "，打开就能看" : `，seed：${jobPlan.seed}`}`
+        : shareText({
+            ...jobPlan,
+            invert: jobPlan.invert && !result.invert_off_for_hdr,
+            audioMirror: result.audio_mirror,
+          }).text;
 
   // Bumped to open the player, after loading a file to watch it restored.
   const [playRequest, setPlayRequest] = useState(0);
@@ -349,7 +376,8 @@ function App() {
               onFile={onFile}
               playRequest={playRequest}
               previewPlan={
-                info && !info.hint && !manual
+                // A high-strength upload has no tiles to preview.
+                info && !info.hint && !info.strong && !manual && !plan.strong
                   ? { width: plan.width, height: plan.height, tile: plan.tile, margin: plan.margin, seed: plan.seed, invert: plan.invert }
                   : null
               }
@@ -372,7 +400,8 @@ function App() {
         <ActionBar
           outputDir={settings.outputDir}
           onOutputDir={(outputDir) => setSettings((current) => ({ ...current, outputDir }))}
-          canRun={Boolean(file && info)}
+          canRun={Boolean(file && info && !info.strong)}
+          blocked={info?.strong ? "这是高强度加密的视频，只能用浏览器插件在 B 站上看" : null}
           scrambled={Boolean(info?.hint) || manual}
           share={share}
           onPreview={previewOutput}

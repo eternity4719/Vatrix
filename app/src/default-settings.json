@@ -11,5 +11,7 @@
   "gpu": true,
   "audio": true,
   "audioMs": 0,
-  "autoIntro": true
+  "autoIntro": true,
+  "strong": false,
+  "strongAudio": true
 }

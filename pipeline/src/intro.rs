@@ -3,7 +3,7 @@
 //! from a decoded frame. The intro is never scrambled or inverted, so a viewer
 //! can read it before knowing any parameter.
 
-use vatrix_core::{IntroHeader, Yuv420Layout};
+use vatrix_core::{IntroHeader, StrongHeader, Yuv420Layout};
 
 /// Length of the intro; the browser scans this window for the QR code.
 pub const INTRO_SECONDS: f64 = 1.0;
@@ -385,16 +385,22 @@ impl Picture {
 /// Looks for a Vatrix header in an 8-bit greyscale frame (row-major, no
 /// padding). Other QR codes in the frame are ignored.
 pub fn read_frame(width: usize, height: usize, luma: &[u8]) -> Option<IntroHeader> {
+    qr_texts(width, height, luma).find_map(|text| IntroHeader::parse(text.trim()).ok())
+}
+
+/// [`read_frame`] for a high-strength upload's version-2 header.
+pub fn read_strong_frame(width: usize, height: usize, luma: &[u8]) -> Option<StrongHeader> {
+    qr_texts(width, height, luma).find_map(|text| StrongHeader::parse(text.trim()).ok())
+}
+
+/// Every QR code readable in a greyscale frame.
+fn qr_texts(width: usize, height: usize, luma: &[u8]) -> impl Iterator<Item = String> {
     if luma.len() < width * height || width == 0 || height == 0 {
-        return None;
+        return Vec::new().into_iter();
     }
-    let mut image =
-        rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| luma[y * width + x]);
-    image
-        .detect_grids()
-        .iter()
-        .filter_map(|grid| grid.decode().ok())
-        .find_map(|(_, text)| IntroHeader::parse(text.trim()).ok())
+    let mut image = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| luma[y * width + x]);
+    let texts: Vec<String> = image.detect_grids().iter().filter_map(|grid| grid.decode().ok()).map(|(_, text)| text).collect();
+    texts.into_iter()
 }
 
 #[cfg(test)]

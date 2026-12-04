@@ -262,6 +262,8 @@ pub const FPS: u32 = 30;
 pub const DEFAULT_VIDEO_KBPS: u32 = 2500;
 const AUDIO_KBPS: u32 = 64;
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StrongParams {
     pub input: String,
     /// Empty: next to the input.

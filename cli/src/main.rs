@@ -166,6 +166,10 @@ fn probe(tools: &Tools, file: &str, json: bool) -> Result<(), String> {
             "无音轨".into()
         }
     );
+    if info.strong {
+        println!("  高强度加密视频：参数在片头二维码里，只能用浏览器插件在 B 站上看");
+        return Ok(());
+    }
     let Some(hint) = &info.hint else {
         println!("  没有读到 Vatrix 参数（普通视频，或片头和元数据都没了）");
         return Ok(());
@@ -186,7 +190,7 @@ fn probe(tools: &Tools, file: &str, json: bool) -> Result<(), String> {
 
 fn scramble(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
     let info = ffmpeg::probe(tools, &args.input)?;
-    if info.hint.is_some() {
+    if info.hint.is_some() || info.strong {
         return Err("这个视频已经加密过了；要还原请用 vatrix restore".into());
     }
     if args.strong {
@@ -262,6 +266,9 @@ fn scramble(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
 
 fn restore(tools: &Tools, args: RestoreArgs) -> Result<(), String> {
     let info = ffmpeg::probe(tools, &args.input)?;
+    if info.strong {
+        return Err("这是高强度加密的视频，命令行还原不了；用浏览器插件在 B 站上看".into());
+    }
     let mut params = JobParams {
         input: args.input,
         output_dir: args.output.unwrap_or_default(),

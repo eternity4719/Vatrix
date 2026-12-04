@@ -53,7 +53,38 @@ export interface VideoInfo {
   has_audio: boolean;
   audio_channels: number;
   hint: PlanHint | null;
+  /** A high-strength upload (version-2 intro): only the browser script plays it. */
+  strong: boolean;
 }
+
+/** High-strength encryption of one file (pipeline::strong::StrongParams). */
+export interface StrongJobParams {
+  input: string;
+  outputDir: string;
+  seed: string;
+  /** Put the seed into the intro QR (anyone with the script can watch); digits only, at most 40. */
+  seedInIntro: boolean;
+  videoKbps: number;
+  /** The sound travels in the encrypted stream; otherwise the upload's track is spectrum-mirrored. */
+  audioInStream: boolean;
+}
+
+export interface StrongJobResult {
+  output: string;
+  salt: string;
+  codec: string;
+  fps: number;
+  /** The sound is in the encrypted stream. */
+  audio: boolean;
+  /** The upload's own track is the mirrored sound. */
+  audio_mirror: boolean;
+  frames: number;
+  carriers: number;
+  hidden_kbps: number;
+}
+
+/** Hidden picture rate the app asks for (pipeline::strong::DEFAULT_VIDEO_KBPS). */
+export const STRONG_VIDEO_KBPS = 2500;
 
 export type Mode = "scramble" | "restore";
 
@@ -159,6 +190,13 @@ export function runJob(
   const preview = new Channel<ArrayBuffer>();
   preview.onmessage = (buffer) => onPreview(parseFramePair(buffer));
   return invoke<JobResult>("run_job", { params, onProgress: progress, onPreview: preview });
+}
+
+/** Runs one high-strength encryption; pausing and cancelling work as for `runJob`. */
+export function runStrongJob(params: StrongJobParams, onProgress: (progress: Progress) => void): Promise<StrongJobResult> {
+  const progress = new Channel<Progress>();
+  progress.onmessage = onProgress;
+  return invoke<StrongJobResult>("run_strong_job", { params, onProgress: progress });
 }
 
 /** Pauses or resumes the running job between frames; false when none is running. */

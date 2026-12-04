@@ -143,6 +143,34 @@ export interface PlanSettings {
    * used to restore it; new files are never reversed. 0 otherwise.
    */
   audioMs: number;
+  /**
+   * High-strength encryption: the whole video, compressed and encrypted,
+   * painted as data blocks (pipeline::strong). Tile, margin, inversion and the
+   * GPU switch do not apply; the intro is always written.
+   */
+  strong: boolean;
+  /** With `strong`: the sound joins the encrypted stream; off, the upload's track is mirrored as usual. */
+  strongAudio: boolean;
+}
+
+/**
+ * Thirty-eight random digits (~126 bits), the first never 0: the seed for a
+ * high-strength upload, still a number the intro QR can carry.
+ */
+function randomStrongSeed(): string {
+  const digits: number[] = [];
+  while (digits.length < 38) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(64))) {
+      // 250 = 25 × 10: bytes below it give unbiased digits.
+      if (digits.length < 38 && byte < 250 && !(digits.length === 0 && byte % 10 === 0)) digits.push(byte % 10);
+    }
+  }
+  return digits.join("");
+}
+
+/** Whether a seed is worth a high-strength upload: anything short or worded can be guessed. */
+function strongEnough(seed: string): boolean {
+  return /^[0-9]{20,}$/.test(seed) || [...seed].length >= 24;
 }
 
 interface Props {
@@ -175,6 +203,9 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
   // A scrambled file's own tile may lie off this video's stops (an old 32 on 1080p): show it where it is.
   const stops = locked && !fitted.includes(tile) ? [...fitted, tile].sort((a, b) => a - b) : fitted;
   const set = (patch: Partial<PlanSettings>) => onChange(patch);
+  // Only a plain video can be encrypted this way; a scrambled one is restored with its own plan.
+  const strong = settings.strong && !locked && !manual;
+  const seedIsNumber = /^[0-9]{1,40}$/.test(settings.seed);
 
   useEffect(() => {
     let cancelled = false;
@@ -219,6 +250,17 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
           onChange={onManual}
         />
       )}
+      {!locked && !manual && (
+        <Switch
+          title="高强度加密"
+          description="画面和声音整个压缩加密成数据方块，没有 seed 谁也看不到内容；画质降到约 2.5 Mbps，观众要登录 B 站才能看"
+          checked={settings.strong}
+          onChange={(on) =>
+            // A short or worded seed would undo the point: switch to a long random one.
+            set(on && !strongEnough(settings.seed) ? { strong: on, seed: randomStrongSeed() } : { strong: on })
+          }
+        />
+      )}
       {manual && (
         <SizeRow>
           <Field>
@@ -231,6 +273,13 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
           </Field>
         </SizeRow>
       )}
+      {strong && (
+        <Note data-tone="muted">
+          不切方块：原片缩放到 1080p、30 帧，压缩加密后画成满屏数据方块，片头二维码固定写入。没装插件的人只看到雪花方块。
+        </Note>
+      )}
+      {!strong && (
+        <>
       <Slider
         label="tile · 方块边长"
         unit=" px"
@@ -274,22 +323,54 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
           竖屏或方形、3 分钟以内的视频传 YouTube 会变成 Shorts，那里还原不了；观众要在油猴菜单点「Vatrix：还原参数」跳到普通播放页。传 B 站不受影响。
         </Note>
       )}
+        </>
+      )}
       <Field>
         <Label>seed（数字或任意文字）</Label>
         <SeedRow>
           <Input type="text" spellCheck={false} value={settings.seed} onChange={(e) => set({ seed: e.currentTarget.value })} />
           {!locked && (
-            <Button size="small" title="换成一个随机的 12 位数字" onClick={() => set({ seed: randomSeed() })}>
+            <Button
+              size="small"
+              title={strong ? "换成一个随机的 38 位数字（约 126 位强度）" : "换成一个随机的 12 位数字"}
+              onClick={() => set({ seed: strong ? randomStrongSeed() : randomSeed() })}
+            >
               随机
             </Button>
           )}
         </SeedRow>
+        {strong && !strongEnough(settings.seed) && (
+          <Note>这个 seed 太短或是普通的词，别人能一个个试出来；建议点「随机」换成 38 位随机数字。</Note>
+        )}
+        {strong && settings.seedInIntro && !seedIsNumber && (
+          <Note data-tone="error">只有 40 位以内的纯数字 seed 能写进片头二维码：点「随机」，或者关掉下面的「把 seed 也写进二维码」。</Note>
+        )}
         {seedFromFile === true && <Note data-tone="muted">seed 已从这个视频的片头二维码读出。</Note>}
         {seedFromFile === false && (
           <Note>这个视频的片头里没有 seed，现在填的是你自己的；不是你加密的视频，请改成发布者给的 seed。</Note>
         )}
       </Field>
 
+      {strong ? (
+        <div>
+          <Switch
+            title="把 seed 也写进二维码"
+            description={settings.seedInIntro ? "任何装了脚本的人都能直接观看" : "seed 只发给要看的人"}
+            checked={settings.seedInIntro}
+            onChange={(seedInIntro) => set({ seedInIntro })}
+          />
+          <Switch
+            title="声音一起加密"
+            description={
+              settings.strongAudio
+                ? "声音放进加密数据（Opus 64k），没装插件的人听到的是静音"
+                : "声音照旧频谱翻转：音质好些，但听得出旋律和节奏"
+            }
+            checked={settings.strongAudio}
+            onChange={(strongAudio) => set({ strongAudio })}
+          />
+        </div>
+      ) : (
       <div>
         <Switch
           title="反色"
@@ -343,6 +424,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
           onChange={(gpu) => set({ gpu })}
         />
       </div>
+      )}
       {settings.audioMs > 0 && (
         <Note data-tone="muted">
           旧版文件：音频还做了 {settings.audioMs} ms 分块倒放{settings.audio ? "和频谱翻转" : ""}，解密时一并还原。

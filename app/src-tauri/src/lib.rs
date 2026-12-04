@@ -3,6 +3,7 @@
 //! (shared with the command line) and the core crate do the work.
 
 use vatrix_pipeline::ffmpeg;
+use vatrix_pipeline::strong::{self, StrongParams, StrongResult};
 
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +17,29 @@ use ffmpeg::{JobControl, JobParams, JobResult, Progress, Tools, VideoInfo, WorkS
 /// The running job's pause switch, if a job is running.
 #[derive(Default)]
 struct ActiveJob(Mutex<Option<Arc<JobControl>>>);
+
+impl ActiveJob {
+    /// Takes the one job slot for a new job's control, or fails while another
+    /// runs: a second would leave the first unpausable and could write the
+    /// same output file. The slot frees when the returned guard drops.
+    fn claim(&self) -> Result<(Arc<JobControl>, JobSlot<'_>), String> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() {
+            return Err("已有任务在运行，请等它结束".into());
+        }
+        let control = Arc::new(JobControl::default());
+        *slot = Some(control.clone());
+        Ok((control, JobSlot(self)))
+    }
+}
+
+struct JobSlot<'a>(&'a ActiveJob);
+
+impl Drop for JobSlot<'_> {
+    fn drop(&mut self) {
+        *self.0.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
 
 /// The hardware encoder jobs use with "GPU" on, so the UI can name it up front.
 #[derive(Debug, Serialize)]
@@ -126,17 +150,8 @@ async fn run_job(
     on_progress: Channel<Progress>,
     on_preview: Channel<InvokeResponseBody>,
 ) -> Result<JobResult, String> {
-    let control = Arc::new(JobControl::default());
-    {
-        // One job at a time: a second would leave the first unpausable and
-        // could write the same output file.
-        let mut slot = active.0.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.is_some() {
-            return Err("已有任务在运行，请等它结束".into());
-        }
-        *slot = Some(control.clone());
-    }
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let (control, _slot) = active.claim()?;
+    tauri::async_runtime::spawn_blocking(move || {
         ffmpeg::run_job_with_preview(
             &Tools::locate()?,
             &params,
@@ -151,9 +166,24 @@ async fn run_job(
         )
     })
     .await
-    .map_err(|e| e.to_string());
-    *active.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    result?
+    .map_err(|e| e.to_string())?
+}
+
+/// High-strength encryption of one file; like `run_job`, without the live previews.
+#[tauri::command]
+async fn run_strong_job(
+    active: State<'_, ActiveJob>,
+    params: StrongParams,
+    on_progress: Channel<Progress>,
+) -> Result<StrongResult, String> {
+    let (control, _slot) = active.claim()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        strong::encode(&Tools::locate()?, &params, &control, &mut |progress| {
+            let _ = on_progress.send(progress);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Pauses or resumes the running job between frames. False when no job runs.
@@ -202,6 +232,7 @@ pub fn run() {
             probe_video,
             snapshot,
             run_job,
+            run_strong_job,
             set_job_paused,
             cancel_job,
             scramble_preview,
