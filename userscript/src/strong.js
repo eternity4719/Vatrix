@@ -229,6 +229,15 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
     report(text, true);
   }
 
+  // The playhead, also while nothing is drawn (a background tab fires no frame
+  // callbacks but keeps firing timeupdate): late frames are dropped here, and
+  // the worker skips picture that fell behind so the sound keeps coming.
+  video.addEventListener('timeupdate', () => {
+    const due = Math.floor(video.currentTime * meta.fps + 1e-3);
+    while (queue.length > 1 && queue[1].index <= due) release(queue.shift().frame);
+    flush();
+    worker.postMessage({ type: 'clock', time: video.currentTime });
+  }, { signal: listeners.signal });
   // A seek restarts the worker at the new time; frames it already sent are stale.
   video.addEventListener('seeking', () => {
     clearQueue();

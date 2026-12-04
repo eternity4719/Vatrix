@@ -8,7 +8,10 @@
 // decoded frames are out with the page, up to RECORDS_AHEAD compressed ones
 // wait here. A seek restarts at the fragment holding the new time.
 //
-// Messages in:  start { source, meta, seed, from } · seek { time } · consumed { count } · stop
+// Messages in:  start { source, meta, seed, from } · seek { time } · clock { time } · consumed { count } · stop
+//   clock is the page's playhead: picture that fell behind it is dropped
+//   undecoded (on to the next keyframe), so a page that draws nothing (a
+//   background tab) still gets its sound on time.
 //   source is { kind: 'file', url } or { kind: 'dash', urls, init: 'a-b', index: 'c-d', referrer }
 // Messages out: loaded · frame { frame, index, ahead } · audio { index, data } · stats · done · error
 import { parseFragments, parseInit, parseSidx, scanFragments } from './fmp4.js';
@@ -36,6 +39,8 @@ self.onmessage = ({ data }) => {
     player.run(data.from ?? 0);
   } else if (data.type === 'seek') {
     player?.run(data.time);
+  } else if (data.type === 'clock') {
+    player?.clock(data.time);
   } else if (data.type === 'consumed') {
     inFlight = Math.max(0, inFlight - data.count);
     player?.feed();
@@ -148,7 +153,20 @@ function createPlayer({ source, meta, seed }) {
     self.postMessage({ type: 'stats', stats: { ...stats } });
   }, 500);
 
+  let playhead = null;
+  let toKey = false;
   function feed() {
+    // A second behind the playhead nobody will see it: drop, then resume at a keyframe.
+    if (playhead !== null) {
+      const behind = Math.floor(playhead * meta.fps) - meta.fps;
+      while (pending.length && (pending[0].index < behind || (toKey && !pending[0].key))) {
+        if (pending[0].index < behind) toKey = true;
+        pending.shift();
+        stats.dropped = (stats.dropped ?? 0) + 1;
+      }
+      if (pending.length && pending[0].key) toKey = false;
+      minIndex = Math.max(minIndex, behind);
+    }
     while (hidden && pending.length && inFlight + hidden.decodeQueueSize < FRAMES_OUT) {
       const record = pending.shift();
       hidden.decode(new EncodedVideoChunk({
@@ -189,6 +207,8 @@ function createPlayer({ source, meta, seed }) {
     const signal = abort.signal;
     const live = () => my === session;
     pending = [];
+    playhead = null;
+    toKey = false;
     minIndex = Math.floor(time * meta.fps);
     const queue = [];
     try {
@@ -302,6 +322,11 @@ function createPlayer({ source, meta, seed }) {
   return {
     run,
     feed,
+    clock(time) {
+      playhead = time;
+      feed();
+      poke();
+    },
     stop() {
       session++;
       abort?.abort();
