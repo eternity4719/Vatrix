@@ -1,6 +1,6 @@
 [package]
 name = "vatrix-pipeline"
-version = "1.2.1"
+version = "1.3.0"
 description = "Vatrix's ffmpeg pipeline: probing, the QR intro, scrambling and restoring whole files"
 edition = "2024"
 publish = false
