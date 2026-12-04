@@ -57,27 +57,11 @@ cargo build --release --example audio_variants --manifest-path "$ROOT/Cargo.toml
 clip=${5:-$(basename "${SOURCE%.*}")}
 mkdir -p "$WORK/$clip"
 cd "$WORK"
-RAW="-f f32le -ar 48000 -ac 2"
+source "$HERE/platform_audio.sh"
 
 "$FFMPEG" -v error -y -ss "$START" -t "$SECONDS_LONG" -i "$SOURCE" -vn $RAW src.f32 </dev/null
 # The scramble's input cut alone, with nothing moved.
 "$TOOL" scramble none 1 "$SEED" src.f32 ref.f32
-
-encode() { # <in.f32> <platform> <out.f32>
-  local args
-  case $2 in
-    aac128) args="-c:a aac -b:a 128k" ;;
-    aac64) args="-c:a aac -b:a 64k" ;;
-    opus96) args="-c:a libopus -b:a 96k" ;;
-  esac
-  local ext=m4a; [ "$2" = opus96 ] && ext=webm
-  "$FFMPEG" -v error -y $RAW -i "$1" -c:a aac -b:a 192k upload.m4a </dev/null
-  "$FFMPEG" -v error -y -i upload.m4a $args "platform.$ext" </dev/null
-  "$FFMPEG" -v error -y -i "platform.$ext" $RAW "$3" </dev/null
-  rm -f upload.m4a "platform.$ext"
-}
-
-wav() { "$FFMPEG" -v error -y $RAW -i "$1" -c:a pcm_s16le "$2" </dev/null; }
 
 for p in $PLATFORMS; do encode ref.f32 "$p" "plain_$p.f32"; done
 wav ref.f32 "$clip/0-原声.wav"
