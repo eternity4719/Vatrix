@@ -7,3 +7,4 @@ pub mod ffmpeg;
 pub mod intro;
 pub mod preview;
 pub mod settings;
+pub mod strong;

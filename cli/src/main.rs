@@ -11,6 +11,7 @@ use vatrix_pipeline::ffmpeg::{
     self, CANCELLED, JobControl, JobParams, JobResult, Mode, Progress, Tools, hardware_encoder,
 };
 use vatrix_pipeline::settings::{SharePlan, defaults, nearest_stop, share_text, tile_stops};
+use vatrix_pipeline::strong::{self, StrongParams};
 
 #[derive(Parser)]
 #[command(
@@ -73,6 +74,13 @@ struct ScrambleArgs {
     /// 只用 CPU 编码（libx264），不用显卡
     #[arg(long)]
     cpu: bool,
+    /// 高强度加密（试验）：画面和声音压缩加密后画成数据方块，没有 seed 谁也看不到内容；
+    /// 画质降到约 2.5 Mbps，观众要登录 B 站。不给 seed 时自动生成 38 位随机 seed
+    #[arg(long, conflicts_with_all = ["tile", "margin", "no_invert", "no_audio", "no_intro", "cpu"])]
+    strong: bool,
+    /// 高强度加密时藏起来的视频码率（kbps），默认 2500；载体最多装约 2800
+    #[arg(long, requires = "strong")]
+    video_kbps: Option<u32>,
 }
 
 #[derive(clap::Args)]
@@ -177,6 +185,9 @@ fn scramble(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
     let info = ffmpeg::probe(tools, &args.input)?;
     if info.hint.is_some() {
         return Err("这个视频已经加密过了；要还原请用 vatrix restore".into());
+    }
+    if args.strong {
+        return scramble_strong(tools, args);
     }
     let defaults = defaults();
     let (width, height) = (info.width, info.height);
@@ -304,39 +315,81 @@ fn restore(tools: &Tools, args: RestoreArgs) -> Result<(), String> {
 }
 
 /// Runs the job with a progress line on a terminal; Ctrl+C cancels it cleanly.
-fn run(tools: &Tools, params: &JobParams, verb: &str) -> Result<JobResult, String> {
-    let control = Arc::new(JobControl::default());
-    {
-        let control = control.clone();
-        ctrlc::set_handler(move || control.cancel()).map_err(|e| e.to_string())?;
+/// High-strength encryption: the whole source, encrypted, painted as data blocks.
+fn scramble_strong(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
+    // The default seed is public; an encryption under it protects nothing.
+    let seed = match args.seed {
+        Some(seed) => seed,
+        None => strong::random_seed()?,
+    };
+    if seed.chars().count() < 16 && !args.random_seed {
+        eprintln!("提示：seed 很短，别人能一个个试出来；不给 --seed 时会自动生成 38 位随机 seed");
     }
+    let control = cancellable()?;
+    let started = Instant::now();
+    let live = std::io::stderr().is_terminal();
+    let params = StrongParams {
+        input: args.input,
+        output_dir: args.output.unwrap_or_default(),
+        seed: seed.clone(),
+        video_kbps: args.video_kbps.unwrap_or(strong::DEFAULT_VIDEO_KBPS),
+    };
+    let result = strong::encode(tools, &params, &control, &mut progress_line("高强度加密", started))?;
+    eprintln!(
+        "{}高强度加密完成：{} 帧，隐藏视频约 {} kbps{}，用时 {}",
+        if live { CLEAR_LINE } else { "" },
+        result.frames,
+        result.hidden_kbps,
+        if result.audio { "（含声音）" } else { "，原视频没有声音" },
+        clock(started.elapsed().as_secs_f64())
+    );
+    let public = !args.no_seed_in_intro;
+    eprintln!("\n贴进简介（插件靠这一行认出高强度视频）：\n{}", result.share_line(public.then_some(seed.as_str())));
+    if !public {
+        eprintln!("\nseed（只发给要看的人，别贴出来）：{seed}");
+    }
+    println!("{}", result.output);
+    Ok(())
+}
+
+/// A job control that Ctrl+C cancels.
+fn cancellable() -> Result<Arc<JobControl>, String> {
+    let control = Arc::new(JobControl::default());
+    let handle = control.clone();
+    ctrlc::set_handler(move || handle.cancel()).map_err(|e| e.to_string())?;
+    Ok(control)
+}
+
+/// The progress line on a terminal (nothing when stderr is not one):
+/// frames done, speed, time left; `total` 0 means not countable yet.
+fn progress_line(verb: &str, started: Instant) -> impl FnMut(Progress) + '_ {
+    let live = std::io::stderr().is_terminal();
+    let mut shown = Instant::now();
+    move |Progress { done, total: of }| {
+        if !live || (shown.elapsed().as_millis() < 200 && done < of) {
+            return;
+        }
+        shown = Instant::now();
+        // Clear the whole line first: widths of Chinese text and numbers vary.
+        if of == 0 {
+            eprint!("{CLEAR_LINE}{verb}：准备中…");
+        } else {
+            let fps = done as f64 / started.elapsed().as_secs_f64().max(0.001);
+            let left = of.saturating_sub(done) as f64 / fps.max(0.001);
+            eprint!("{CLEAR_LINE}{verb}中 {done}/{of} 帧 · {:.0} 帧/秒 · 剩余 {}", fps, clock(left));
+        }
+        let _ = std::io::stderr().flush();
+    }
+}
+
+fn run(tools: &Tools, params: &JobParams, verb: &str) -> Result<JobResult, String> {
+    let control = cancellable()?;
     if params.gpu && hardware_encoder(tools).is_none() {
         eprintln!("没有可用的显卡编码器，用 CPU（libx264）");
     }
     let live = std::io::stderr().is_terminal();
     let started = Instant::now();
-    let mut shown = Instant::now();
-    let result = ffmpeg::run_job_with_preview(
-        tools,
-        params,
-        &control,
-        |Progress { done, total: of }| {
-            if !live || (shown.elapsed().as_millis() < 200 && done < of) {
-                return;
-            }
-            shown = Instant::now();
-            let fps = done as f64 / started.elapsed().as_secs_f64().max(0.001);
-            let left = of.saturating_sub(done) as f64 / fps.max(0.001);
-            // Clear the whole line first: widths of Chinese text and numbers vary.
-            eprint!(
-                "{CLEAR_LINE}{verb}中 {done}/{of} 帧 · {:.0} 帧/秒 · 剩余 {}",
-                fps,
-                clock(left)
-            );
-            let _ = std::io::stderr().flush();
-        },
-        |_| {},
-    )?;
+    let result = ffmpeg::run_job_with_preview(tools, params, &control, progress_line(verb, started), |_| {})?;
     eprintln!(
         "{}{verb}完成：{} 帧，用时 {}，编码器 {}{}",
         if live { CLEAR_LINE } else { "" },

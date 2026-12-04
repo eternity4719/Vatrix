@@ -98,7 +98,7 @@ fn exe_name(base: &str) -> String {
 }
 
 #[cfg(windows)]
-fn command(program: &Path) -> Command {
+pub(crate) fn command(program: &Path) -> Command {
     use std::os::windows::process::CommandExt;
     let mut command = Command::new(program);
     // Keep child consoles from flashing up in front of the window.
@@ -107,7 +107,7 @@ fn command(program: &Path) -> Command {
 }
 
 #[cfg(not(windows))]
-fn command(program: &Path) -> Command {
+pub(crate) fn command(program: &Path) -> Command {
     Command::new(program)
 }
 
@@ -687,7 +687,7 @@ pub struct JobResult {
 pub struct TempFile(PathBuf);
 
 impl TempFile {
-    fn new(extension: &str) -> Result<Self, String> {
+    pub(crate) fn new(extension: &str) -> Result<Self, String> {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let serial = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
@@ -699,7 +699,7 @@ impl TempFile {
 
     /// `target` with `.part` appended, for a file written in place and only
     /// given its real name by [`Self::finish`].
-    fn beside(target: &Path) -> Self {
+    pub(crate) fn beside(target: &Path) -> Self {
         let mut name = target.as_os_str().to_owned();
         name.push(".part");
         Self(PathBuf::from(name))
@@ -710,7 +710,7 @@ impl TempFile {
     }
 
     /// Moves the finished file over `target`, replacing an earlier result.
-    fn finish(self, target: &Path) -> Result<(), String> {
+    pub(crate) fn finish(self, target: &Path) -> Result<(), String> {
         std::fs::rename(&self.0, target)
             .map_err(|e| format!("无法把输出改名为 {}: {e}", target.display()))
     }
@@ -1107,7 +1107,7 @@ impl JobControl {
     }
 
     /// Waits out a pause, then fails if the job was cancelled.
-    fn checkpoint(&self) -> Result<(), String> {
+    pub(crate) fn checkpoint(&self) -> Result<(), String> {
         self.wait_while_paused();
         if self.is_cancelled() {
             return Err(CANCELLED.into());
@@ -1584,7 +1584,7 @@ fn audio_args(params: &JobParams, info: &VideoInfo, intro: bool, transformed: bo
     owned(&["-af", &filter, "-c:a", "aac", "-b:a", "192k"])
 }
 
-fn drain_stderr(stderr: Option<ChildStderr>) -> thread::JoinHandle<String> {
+pub(crate) fn drain_stderr(stderr: Option<ChildStderr>) -> thread::JoinHandle<String> {
     thread::spawn(move || {
         let mut text = String::new();
         if let Some(mut stderr) = stderr {
@@ -1594,13 +1594,13 @@ fn drain_stderr(stderr: Option<ChildStderr>) -> thread::JoinHandle<String> {
     })
 }
 
-fn wait(child: &mut Child) -> bool {
+pub(crate) fn wait(child: &mut Child) -> bool {
     child.wait().map(|status| status.success()).unwrap_or(false)
 }
 
 /// The folder holding `input`. A bare file name (`video.mp4`, as typed on a
 /// command line) has an empty parent, which is the current directory.
-fn beside(input: &str) -> Result<PathBuf, String> {
+pub(crate) fn beside(input: &str) -> Result<PathBuf, String> {
     let parent = Path::new(input)
         .parent()
         .ok_or("无法确定输入文件所在目录")?;
@@ -1613,7 +1613,7 @@ fn beside(input: &str) -> Result<PathBuf, String> {
 
 /// `path` if nothing is there yet, else the first free `name (2).ext`,
 /// `name (3).ext`… the way Windows numbers copies.
-fn unused_path(path: PathBuf) -> PathBuf {
+pub(crate) fn unused_path(path: PathBuf) -> PathBuf {
     if !path.exists() {
         return path;
     }
@@ -1632,7 +1632,7 @@ fn unused_path(path: PathBuf) -> PathBuf {
 }
 
 /// Ends ffmpeg processes of a cancelled job; one already gone is fine.
-fn kill(children: &mut [&mut Child]) {
+pub(crate) fn kill(children: &mut [&mut Child]) {
     for child in children {
         let _ = child.kill();
     }
