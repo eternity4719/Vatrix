@@ -28,6 +28,8 @@
 #                      15–29 dB at the segment edges      leak 0.31 / 0.46 / 0.66
 #   perm 4 / 8 / 16    21.3 / 21.3 / 17.7 speech, 13.3–15.6 music
 #                      13–29 dB at the segment edges      leak 0.23 / 0.00 / 0.15
+# A 40 s pop song with vocals (plain 17.9): mirror 14.3, flip 2/4/8 15.8/16.2/15.7
+# (leak 0.09/0.22/0.52), perm 4/8/16 14.9/13.8/14.5 (leak 0.00/-0.08/0.11).
 # Flipping segments in place keeps the coarse spectral shape, so more segments
 # give away more of the voice, not less. Moving segments with a seeded order
 # hides as much as the mirror and ties the audio to the seed, at ~6 dB SNR on
