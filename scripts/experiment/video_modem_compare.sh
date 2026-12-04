@@ -7,6 +7,15 @@
 # Results are appended to target/experiment/video_modem_compare/results.csv:
 #   stage (upload or platform kbps), block, levels, then per plane Y/U/V
 #   "bits per square, nearest-level error", Mbps all planes, Mbps luma only (30 fps)
+#
+# Findings, 2026-12, 150 frames, fit model (Mbps at platform 4700 / 2500 / 1200 kbps):
+#   16 px, 4 levels   1.44 / 0.34 / 0.13   (at 4700 nearly error-free: squares match the 16×16 macroblocks)
+#   16 px, 8 levels   1.25 / 0.38 / 0.12
+#   4–12 px, any      0.5–1.1 / 0.2–0.4 / ≤0.1
+# Random data every frame leaves the encoder nothing to predict, so the payload
+# is capped at ~30 % of the platform bitrate at best and collapses below it.
+# A hidden video would get ~1.1 Mbps after sync and coding overhead at a
+# 4.7 Mbps 1080p tier, against near-platform quality for the tile shuffle.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
