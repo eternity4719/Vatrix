@@ -1,0 +1,8 @@
+# name kind(flip|perm) segments
+mirror flip 1
+flip2 flip 2
+flip4 flip 4
+flip8 flip 8
+perm4 perm 4
+perm8 perm 8
+perm16 perm 16
