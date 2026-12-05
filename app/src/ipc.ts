@@ -234,6 +234,11 @@ export function setJobPaused(paused: boolean): Promise<boolean> {
   return invoke<boolean>("set_job_paused", { paused });
 }
 
+/** Tells the running job whether its live preview is on screen; false when none is running. */
+export function setJobPreview(visible: boolean): Promise<boolean> {
+  return invoke<boolean>("set_job_preview", { visible });
+}
+
 /** Stops the running job; its `runJob` then rejects and no output is left. False when none is running. */
 export function cancelJob(): Promise<boolean> {
   return invoke<boolean>("cancel_job");

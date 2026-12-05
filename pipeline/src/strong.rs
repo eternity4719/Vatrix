@@ -706,14 +706,18 @@ fn run(
         if stdin.write_all(&frame).is_err() {
             break; // the encoder died; its log says why
         }
+        // Nobody looking: take no pictures, so the reading thread blocks on its full
+        // channel and the small decode on its full pipe, idle until someone looks again.
+        let looking = on_preview.is_some() && !control.is_preview_hidden();
         // Carrier i holds the data due at hidden frame i (or a little later); the small decode
         // gives one picture every `step` frames. Not decoded that far yet: keep the last one.
-        while i < frames && taken <= i / step {
+        while looking && i < frames && taken <= i / step {
             let Ok(next) = ready.try_recv() else { break };
             picture = next;
             taken += 1;
         }
-        if let Some(send) = on_preview.as_mut()
+        if looking
+            && let Some(send) = on_preview.as_mut()
             && last_preview.is_none_or(|at| at.elapsed() >= PREVIEW_INTERVAL)
         {
             last_preview = Some(Instant::now());

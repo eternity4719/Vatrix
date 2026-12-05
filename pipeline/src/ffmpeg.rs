@@ -1117,6 +1117,9 @@ pub struct JobControl {
     paused: Mutex<bool>,
     changed: Condvar,
     cancelled: AtomicBool,
+    /// Nobody is looking at the live preview (another tab, a hidden window):
+    /// a job may stop making it until someone is again.
+    preview_hidden: AtomicBool,
 }
 
 /// The error a cancelled job ends with.
@@ -1142,6 +1145,14 @@ impl JobControl {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub fn set_preview_hidden(&self, hidden: bool) {
+        self.preview_hidden.store(hidden, Ordering::Relaxed);
+    }
+
+    pub fn is_preview_hidden(&self) -> bool {
+        self.preview_hidden.load(Ordering::Relaxed)
     }
 
     /// Returns at once unless paused, then when resumed or cancelled.

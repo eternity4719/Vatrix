@@ -18,6 +18,7 @@ import {
   runJob,
   runStrongJob,
   setJobPaused,
+  setJobPreview,
 } from "./ipc";
 import defaultSettings from "./default-settings.json";
 import { shareText } from "@vatrix/settings";
@@ -267,6 +268,19 @@ function App() {
       .setProgressBar({ status, progress: percent ?? 0 })
       .catch(() => {});
   }, [job.running, job.paused, percent]);
+
+  // The live preview is on screen only on the job's own tab of a visible window; the
+  // job is told, so a high-strength one stops decoding the source for nobody.
+  const [pageVisible, setPageVisible] = useState(!document.hidden);
+  useEffect(() => {
+    const sync = () => setPageVisible(!document.hidden);
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
+  const previewShown = jobTab === tab && pageVisible;
+  useEffect(() => {
+    if (job.running) setJobPreview(previewShown).catch(() => {});
+  }, [job.running, previewShown]);
 
   // The plan the last job ran with; settings may change while it runs or after.
   const [jobPlan, setJobPlan] = useState<PlanSettings | null>(null);

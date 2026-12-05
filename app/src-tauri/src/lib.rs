@@ -218,6 +218,19 @@ fn set_job_paused(active: State<'_, ActiveJob>, paused: bool) -> bool {
     }
 }
 
+/// Whether anyone is looking at the running job's live preview: a high-strength
+/// job stops decoding the source for it while nobody is. False when no job runs.
+#[tauri::command]
+fn set_job_preview(active: State<'_, ActiveJob>, visible: bool) -> bool {
+    match active.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(control) => {
+            control.set_preview_hidden(!visible);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Stops the running job; `run_job` then fails with [`ffmpeg::CANCELLED`]
 /// and leaves no output. False when no job runs.
 #[tauri::command]
@@ -254,6 +267,7 @@ pub fn run() {
             run_job,
             run_strong_job,
             set_job_paused,
+            set_job_preview,
             cancel_job,
             scramble_preview,
             strong_preview,
