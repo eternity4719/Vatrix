@@ -717,7 +717,10 @@ fn run(
             && last_preview.is_none_or(|at| at.elapsed() >= PREVIEW_INTERVAL)
         {
             last_preview = Some(Instant::now());
-            send(preview::pair((small, &picture), (layout, &frame))?);
+            // Only a picture to look at: one that cannot be made is skipped, the job goes on.
+            if let Ok(pair) = preview::pair((small, &picture), (layout, &frame)) {
+                send(pair);
+            }
         }
         progress(Progress { done: (intro_frames + i + 1) as u64, total });
     }
