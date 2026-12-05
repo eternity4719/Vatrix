@@ -3,6 +3,14 @@ import { styled } from "@linaria/react";
 
 import { type EncoderInfo, type PlanPreview, hardwareEncoder, planPreview } from "../ipc";
 import type { Tab } from "./TitleBar";
+import defaultSettings from "../default-settings.json";
+
+/**
+ * What a seed left at the old defaults was: the shipped one, before new
+ * settings got a random seed of their own. Tile uploads made back then that
+ * do not carry their seed decrypt with it.
+ */
+const OLD_DEFAULT_SEED = defaultSettings.seed;
 import { Badge, Button, Card, CardTitle, Field, Input, Label, Note, Slider, Switch, TextArea } from "./ui";
 
 /** The values the sliders offer; every one of them is valid for the core (even, margin ≤ 98). */
@@ -460,8 +468,11 @@ export function PlanPanel({
         )}
         {seedFromFile === true && <Note data-tone="muted">seed 已从这个视频的片头二维码读出。</Note>}
         {seedFromFile === false && (
-          <Note>这个视频的片头里没有 seed，现在填的是你自己的；不是你加密的视频，请改成发布者给的 seed。</Note>
+          <Note>
+            这个视频的片头里没有 seed，现在填的是你自己的；不是你加密的视频，请改成发布者给的 seed。以前用默认设置加密的，seed 是 {OLD_DEFAULT_SEED}。
+          </Note>
         )}
+        {!encrypting && manual && <Note data-tone="muted">填发布者给的 seed；以前用默认设置加密的，seed 是 {OLD_DEFAULT_SEED}。</Note>}
       </Field>
 
       {strong ? (
