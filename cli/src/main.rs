@@ -17,7 +17,7 @@ use vatrix_pipeline::strong::{self, StrongParams};
 #[command(
     name = "vatrix",
     version,
-    about = "Vatrix 命令行：把视频分块打乱后上传，或把打乱的视频还原",
+    about = "Vatrix 命令行：把视频加密（默认高强度，或打乱方块）后上传，或把打乱的视频还原",
     after_help = "需要 ffmpeg 和 ffprobe：放在 vatrix 旁边、在 PATH 里，或用环境变量 VATRIX_FFMPEG_DIR 指定目录。\n\
                   按 Ctrl+C 取消，不会留下半截文件。"
 )]
@@ -35,7 +35,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// 加密打乱：输出「原名.vatrix-t<tile>m<margin>-inv.mp4」（关了反色没有 -inv）
+    /// 加密：默认高强度加密，输出「原名.vatrix-strong.mp4」；加 --tiles 改为打乱方块，
+    /// 输出「原名.vatrix-t<tile>m<margin>-inv.mp4」（关了反色没有 -inv）
     Scramble(ScrambleArgs),
     /// 解密还原：参数从片头二维码或元数据读出，读不到时用 --width/--height/--tile 手动给
     Restore(RestoreArgs),
@@ -47,43 +48,45 @@ struct ScrambleArgs {
     /// 输出目录，默认与视频相同
     #[arg(short, long)]
     output: Option<String>,
-    /// 方块边长，16–256 的偶数，最好能整除视频宽高；不给时取默认值最近的整除档
-    #[arg(long, value_parser = parse_tile)]
-    tile: Option<usize>,
-    /// 方块护边（传 B 站建议 0）
-    #[arg(long)]
-    margin: Option<usize>,
-    /// 数字或任意文字；不给时用默认 seed
+    /// 数字或任意文字。高强度加密不给时自动生成 38 位随机 seed；打乱方块不给时用默认 seed
     #[arg(long, conflicts_with = "random_seed")]
     seed: Option<String>,
-    /// 用一个随机的 12 位数字当 seed，结束时打印出来
+    /// 用随机 seed（高强度加密本来就是；打乱方块用 12 位随机数字），结束时打印出来
     #[arg(long)]
     random_seed: bool,
-    /// 不反色
-    #[arg(long)]
-    no_invert: bool,
-    /// 不加 1 秒片头二维码（观众就得手动填参数）
-    #[arg(long)]
-    no_intro: bool,
     /// 不把 seed 写进片头二维码（观众要另外拿到 seed）
     #[arg(long)]
     no_seed_in_intro: bool,
-    /// 不做音频频谱翻转
-    #[arg(long)]
-    no_audio: bool,
-    /// 只用 CPU 编码（libx264），不用显卡
-    #[arg(long)]
-    cpu: bool,
-    /// 高强度加密：画面和声音压缩加密后画成数据方块，没有 seed 谁也看不到内容；
-    /// 画质降到约 2.5 Mbps，观众要登录 B 站。不给 seed 时自动生成 38 位随机 seed
-    #[arg(long, conflicts_with_all = ["tile", "margin", "no_invert", "no_audio", "no_intro", "cpu"])]
-    strong: bool,
     /// 高强度加密时藏起来的视频码率（kbps），默认 2500；载体最多装约 2800
-    #[arg(long, requires = "strong")]
+    #[arg(long, conflicts_with = "tiles")]
     video_kbps: Option<u32>,
     /// 高强度加密时声音不放进加密数据，照旧做频谱翻转（音质好些，但听得出旋律）
-    #[arg(long, requires = "strong")]
+    #[arg(long, conflicts_with = "tiles")]
     no_strong_audio: bool,
+    /// 不做高强度加密，改为打乱方块：画质更接近原片，B 站和 YouTube 都能用，但不是真加密
+    #[arg(long)]
+    tiles: bool,
+    /// 高强度加密（现在是默认，这个开关只为兼容旧脚本）
+    #[arg(long, hide = true, conflicts_with = "tiles")]
+    strong: bool,
+    /// 打乱方块：方块边长，16–256 的偶数，最好能整除视频宽高；不给时取默认值最近的整除档
+    #[arg(long, value_parser = parse_tile, requires = "tiles")]
+    tile: Option<usize>,
+    /// 打乱方块：方块护边（传 B 站建议 0）
+    #[arg(long, requires = "tiles")]
+    margin: Option<usize>,
+    /// 打乱方块：不反色
+    #[arg(long, requires = "tiles")]
+    no_invert: bool,
+    /// 打乱方块：不加 1 秒片头二维码（观众就得手动填参数）
+    #[arg(long, requires = "tiles")]
+    no_intro: bool,
+    /// 打乱方块：不做音频频谱翻转
+    #[arg(long, requires = "tiles")]
+    no_audio: bool,
+    /// 打乱方块：只用 CPU 编码（libx264），不用显卡
+    #[arg(long, requires = "tiles")]
+    cpu: bool,
 }
 
 #[derive(clap::Args)]
@@ -197,7 +200,7 @@ fn scramble(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
     if info.hint.is_some() || info.strong.is_some() {
         return Err("这个视频已经加密过了；要还原请用 vatrix restore".into());
     }
-    if args.strong {
+    if !args.tiles {
         return scramble_strong(tools, args);
     }
     let defaults = defaults();

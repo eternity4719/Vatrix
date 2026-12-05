@@ -16,16 +16,18 @@ Vatrix（混映）· Windows 免安装版
 使用
 1. 把视频拖进窗口（或点「选择视频」）。
 2. 右侧「编码参数」一般保持默认；seed 是你的密钥，观众端要一致（勾了「把 seed 也写进二维码」就不用告诉观众）。
-3. 点「加密打乱」，输出文件默认放在视频旁边。把它上传到 B 站或 YouTube。
-4. 观众安装油猴脚本 vatrix.user.js（在同一个 Release 页面下载），打开视频就会自动还原。
-   拿到加密后的文件，也可以拖回本程序点「解密还原」。
+3. 点「加密打乱」，输出文件默认放在视频旁边。默认是高强度加密，上传到 B 站；
+   要传 YouTube 或想要更接近原片的画质，先取消勾选「高强度加密」，换成打乱方块。
+4. 观众安装油猴脚本 vatrix.user.js（在同一个 Release 页面下载），打开视频就会自动还原（高强度加密要登录 B 站）。
+   拿到加密后的文件，也可以拖回本程序：打乱方块的点「解密还原」，高强度加密的点「还原播放」直接看。
 
 设置保存在本机的 WebView 数据里，删除程序文件夹不会影响别的软件。
 
 命令行
 - vatrix-cli.exe 是同一套功能的命令行版，适合批量处理和写脚本，用的是同一个文件夹里的 ffmpeg：
-    vatrix-cli scramble 视频.mp4          加密，输出放在视频旁边，结束时打印观看参数
-    vatrix-cli restore 视频.vatrix-t40m0-inv.mp4    解密，参数从片头二维码读
+    vatrix-cli scramble 视频.mp4          高强度加密，输出放在视频旁边，结束时打印 seed
+    vatrix-cli scramble 视频.mp4 --tiles  打乱方块，结束时打印观看参数
+    vatrix-cli restore 视频.vatrix-t40m0-inv.mp4    还原打乱方块的视频，参数从片头二维码读
     vatrix-cli probe 视频.mp4             查看视频信息和读到的参数
   vatrix-cli --help 和各子命令的 --help 列出全部选项；Ctrl+C 取消，不会留下半截文件。
 

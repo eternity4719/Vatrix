@@ -210,7 +210,8 @@ jobs:
           ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30:duration=2 -f lavfi -i sine=duration=2 \
             -c:v libx264 -pix_fmt yuv420p -c:a aac smoke.mp4 2>>err.log
           # A bare file name, as people type it: the output goes to the current directory.
-          scrambled=$("$vatrix" scramble smoke.mp4 --cpu 2>>err.log)
+          # Tiles: the mode a restore can round-trip (high strength is played, not restored).
+          scrambled=$("$vatrix" scramble smoke.mp4 --tiles --cpu 2>>err.log)
           "$vatrix" probe "$scrambled" 2>>err.log | tee probe.txt
           grep -q "加密视频" probe.txt
           restored=$("$vatrix" restore "$scrambled" --cpu 2>>err.log)
