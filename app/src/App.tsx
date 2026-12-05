@@ -234,8 +234,9 @@ function App() {
   }, [settings]);
 
   // Probing an encrypted file reads its intro and takes longer than a plain one:
-  // only the newest file's answer may land.
-  const latestProbe = useRef(0);
+  // only the newest file's answer may land, counted per tab, so loading a video
+  // into one tab never discards the answer the other is waiting for.
+  const latestProbe = useRef<Record<Tab, number>>({ encrypt: 0, decrypt: 0 });
 
   const setWorkspace = (target: Tab, workspace: Workspace) => setWorkspaces((all) => ({ ...all, [target]: workspace }));
 
@@ -248,12 +249,12 @@ function App() {
     const now = current.current;
     const from = into ?? now.tab;
     if (now.job.running && now.jobTab === from) return; // its video is being worked on
-    const probe = ++latestProbe.current;
+    const probe = ++latestProbe.current[from];
     const before = now.workspaces[from];
     setWorkspace(from, { file: path, info: null, error: null, notice: null });
     try {
       const probed = await probeVideo(path);
-      if (probe !== latestProbe.current) return;
+      if (probe !== latestProbe.current[from]) return;
       const target: Tab = probed.hint || probed.strong ? "decrypt" : from;
       const latest = current.current;
       if (latest.job.running && latest.jobTab === target) {
@@ -263,6 +264,8 @@ function App() {
       if (target !== from) {
         setWorkspace(from, before);
         setTab(target);
+        // Newer than whatever that tab may still be reading: that answer must not land over this one.
+        latestProbe.current[target]++;
       }
       setWorkspace(target, {
         file: path,
@@ -283,7 +286,7 @@ function App() {
         setLive(null);
       }
     } catch (reason) {
-      if (probe === latestProbe.current) setWorkspace(from, { file: path, info: null, error: String(reason), notice: null });
+      if (probe === latestProbe.current[from]) setWorkspace(from, { file: path, info: null, error: String(reason), notice: null });
     }
   }, []);
 
