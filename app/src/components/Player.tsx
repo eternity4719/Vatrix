@@ -4,7 +4,7 @@ import { MIRROR_STREAM_LATENCY, type Restorer, createFrameBlitter, createMirrorS
 import { type AudioHandle, createRealtimeMirror } from "@vatrix/audio";
 import { createStrongRestorer } from "@vatrix/strong";
 
-import { type VideoInfo, playbackUrl } from "../ipc";
+import { type StrongHint, type VideoInfo, playbackUrl } from "../ipc";
 import { Note } from "./ui";
 
 /** What restoring needs; the same values a restore job would use. */
@@ -231,6 +231,16 @@ function Glyph({ icon }: { icon: keyof typeof Icon }) {
   );
 }
 
+/** `value` once it has stayed the same for `ms`; the first value at once. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
 /** The carrier frame of a high-strength upload (viewer/strong.js). */
 const STRONG_SIZE = { width: 1920, height: 1080 };
 
@@ -296,9 +306,10 @@ export function Player({
   }, [path]);
 
   // The restorer follows the plan; drawing happens per frame below.
+  const isStrong = Boolean(strong);
   useEffect(() => {
     const element = canvas.current;
-    if (!restore || !element || strong) return;
+    if (!restore || !element || isStrong) return;
     try {
       const gl = element.getContext("webgl2", { alpha: false, antialias: false, premultipliedAlpha: false });
       if (!gl) throw new Error("WebGL2 不可用");
@@ -315,13 +326,19 @@ export function Player({
       restorer.current = null;
       setRestorerReady(false);
     };
-  }, [restore, strong, width, height, tile, margin, seed, invert]);
+  }, [restore, isStrong, width, height, tile, margin, seed, invert]);
+
+  // What the high-strength decoder runs with, once it stops changing: typing a seed or
+  // editing a pasted parameters line restarts the decoder (key derivation, a reread of
+  // the file) once, not at every key.
+  const strongSpec = useSettled(strong ? JSON.stringify({ strong, seed }) : null, 600);
 
   // High strength: the decoder reads the same file the video element plays, and follows its clock.
   useEffect(() => {
     const element = canvas.current;
     const playing = video.current;
-    if (!restore || !strong || !element || !playing || !url) return;
+    if (!restore || !strongSpec || !element || !playing || !url) return;
+    const { strong, seed }: { strong: StrongHint; seed: string } = JSON.parse(strongSpec);
     setStrongNote(null);
     try {
       if (!("VideoDecoder" in window)) throw new Error("这个系统的 WebView 不支持 WebCodecs");
@@ -359,7 +376,7 @@ export function Player({
       setRestorerReady(false);
       setStrongNote(null);
     };
-  }, [restore, strong, url, seed]);
+  }, [restore, strongSpec, url]);
 
   // Every decoded frame: restore it (past the intro), and keep the controls in step.
   useEffect(() => {
