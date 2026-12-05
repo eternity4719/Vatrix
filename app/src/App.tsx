@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { styled } from "@linaria/react";
 
 import { type Action, ActionBar, type JobState } from "./components/ActionBar";
@@ -21,6 +21,7 @@ import {
 } from "./ipc";
 import defaultSettings from "./default-settings.json";
 import { shareText } from "@vatrix/settings";
+import { strongLine, strongMeta } from "@vatrix/strong";
 import { ProgressBarStatus, UserAttentionType, getCurrentWindow } from "@tauri-apps/api/window";
 import { ask } from "@tauri-apps/plugin-dialog";
 
@@ -137,8 +138,11 @@ function App() {
    * file never leaves their seed or switches in the saved settings.
    */
   const [fileSettings, setFileSettings] = useState<Partial<PlanSettings> | null>(null);
-  // A file to decrypt with no tag or readable intro, which the user describes by hand.
+  // A file to decrypt with no tag or readable intro, which the user describes by hand:
+  // a tile upload (its geometry), or a high-strength one (the parameters line its uploader gave).
   const [manual, setManual] = useState(false);
+  const [manualStrong, setManualStrong] = useState(false);
+  const [manualLine, setManualLine] = useState("");
 
   const encrypting = workspaces.encrypt;
   const decrypting = workspaces.decrypt;
@@ -150,6 +154,17 @@ function App() {
   const decryptPlan: PlanSettings = { ...settings, ...fileSettings, strong: false };
   const plan = tab === "encrypt" ? encryptPlan : decryptPlan;
   const here = workspaces[tab];
+  // Decrypting high strength by hand: the pasted line stands in for the intro the file lacks.
+  const pasted = manual && manualStrong ? strongMeta(manualLine) : null;
+  const introByHand = Boolean(decryptPlan.intro);
+  const decryptInfo = useMemo(() => {
+    const info = decrypting.info;
+    if (!info || !manual || !manualStrong) return info;
+    const meta = strongMeta(manualLine);
+    if (!meta) return info;
+    const { salt, codec, fps, audio, audioMirror, seed } = meta;
+    return { ...info, strong: { salt, codec, fps, audio, audioMirror, seed, intro: introByHand ? INTRO_SECONDS : 0 } };
+  }, [decrypting.info, manual, manualStrong, manualLine, introByHand]);
 
   // Read when a file loads, to prefill the seed of a file that does not carry one.
   const ownSeed = useRef(settings.seed);
@@ -258,6 +273,8 @@ function App() {
       if (target === "decrypt") {
         setFileSettings(decryptSettings(probed, ownSeed.current));
         setManual(false);
+        setManualStrong(false);
+        setManualLine("");
       }
       // The last job's outcome was about the video this tab had.
       if (!latest.job.running && latest.jobTab === target) {
@@ -354,8 +371,11 @@ function App() {
     job.mode !== "scramble" || !result || !jobPlan
       ? null
       : "salt" in result
-        ? // High strength: the intro carries everything but, perhaps, the seed.
-          `Vatrix 高强度加密视频：装好浏览器插件后在 B 站登录观看${jobPlan.seedInIntro ? "，打开就能看" : `，seed：${jobPlan.seed}`}`
+        ? // High strength: the intro carries everything but, perhaps, the seed; the line
+          // (for the description) carries the same, for when the intro is cut or unreadable.
+          `${strongLine({ ...result, audioMirror: result.audio_mirror, seed: jobPlan.seedInIntro ? jobPlan.seed : null })}\n` +
+          `装好 Vatrix 浏览器插件后在 B 站登录观看${jobPlan.seedInIntro ? "，打开就能看" : ""}；片头读不到时插件和桌面程序都认上面这一行` +
+          (jobPlan.seedInIntro ? "" : `\nseed：${jobPlan.seed}（只发给要看的人，别贴进简介）`)
         : shareText({
             ...jobPlan,
             invert: jobPlan.invert && !result.invert_off_for_hdr,
@@ -399,6 +419,13 @@ function App() {
     );
   }
 
+  /** The pasted parameters line; a seed in it fills the seed field (the file's own, like any by hand). */
+  function changeManualLine(text: string) {
+    setManualLine(text);
+    const seed = strongMeta(text)?.seed;
+    if (seed) setFileSettings((current) => ({ ...current, seed }));
+  }
+
   /** Back to the shipped settings, keeping the output folder. Asks first: the seed goes too. */
   async function resetSettings() {
     const reset = await ask(
@@ -433,8 +460,10 @@ function App() {
     if (await setJobPaused(paused)) setJob((current) => (current.running ? { ...current, paused } : current));
   }
 
-  // The tab's one button, and what to do next.
+  // The tab's one button, and what to do next. `info` is the file as probed; the
+  // player gets the decrypt tab's as decrypting takes it (a pasted line as its intro).
   const info = here.info;
+  const shownInfo = tab === "decrypt" ? decryptInfo : info;
   const encryptedFile = Boolean(info?.hint || info?.strong);
   let action: Action;
   let hint: string;
@@ -450,12 +479,13 @@ function App() {
             ? "高强度加密：画面和声音一起加密，上传 B 站。确认设置后点「开始加密」"
             : "打乱方块：B 站和 YouTube 都能用。确认设置后点「开始加密」";
   } else {
-    const exportable = Boolean(info?.hint) || manual;
+    const strongVideo = Boolean(info?.strong) || (manual && manualStrong);
+    const exportable = Boolean(info?.hint) || (manual && !manualStrong);
     action = {
       label: "导出还原",
       tone: "violet",
       disabled: !info || !exportable,
-      title: info?.strong ? "高强度加密的视频只能播放，不能导出" : undefined,
+      title: strongVideo ? "高强度加密的视频只能播放，不能导出" : undefined,
     };
     hint = !here.file
       ? "先在左边载入加密过的视频"
@@ -463,7 +493,9 @@ function App() {
         ? "这个文件读不了，换一个视频试试"
         : !info
           ? "正在读取视频…"
-          : info.strong
+          : manual && manualStrong && !pasted
+            ? "把发布者给的参数行（Vatrix高强度 salt=…）贴到右边，再填 seed"
+            : strongVideo
             ? "高强度加密的视频：在左边直接播放，画面和声音实时解密"
             : exportable
               ? "可以在左边直接播放，或点「导出还原」存成普通视频"
@@ -482,7 +514,7 @@ function App() {
               tab={tab}
               notice={here.notice}
               file={here.file}
-              info={info}
+              info={shownInfo}
               error={here.error}
               job={jobTab === tab ? { running: job.running, mode: job.mode, output: job.result?.output ?? null, live } : NO_JOB}
               outputOffset={outputOffset}
@@ -520,6 +552,11 @@ function App() {
               duration={info?.duration ?? null}
               manual={tab === "decrypt" && info && !encryptedFile ? manual : null}
               onManual={setManualRestore}
+              manualStrong={manualStrong}
+              onManualStrong={setManualStrong}
+              manualLine={manualLine}
+              onManualLine={changeManualLine}
+              lineValid={Boolean(pasted)}
               onChange={changePlan}
             />
           </SettingsColumn>

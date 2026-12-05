@@ -371,6 +371,18 @@ fn scramble_strong(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
     } else {
         eprintln!("参数在片头二维码里，seed 没写进去，只发给要看的人：{seed}");
     }
+    // The line userscript/src/strong.js `strongMeta` reads (`strongLine` writes the same):
+    // in the description, it stands in for an intro that was cut or cannot be read.
+    let sound = match (result.audio, result.audio_mirror) {
+        (true, _) => " audio=opus",
+        (_, true) => " audio=mirror",
+        _ => "",
+    };
+    let public_seed = if params.seed_in_intro { format!(" seed={seed}") } else { String::new() };
+    eprintln!(
+        "观看参数（贴进简介，片头读不到时插件和桌面程序认这一行）：\nVatrix高强度 salt={} codec={} fps={}{sound}{public_seed}",
+        result.salt, result.codec, result.fps
+    );
     println!("{}", result.output);
     Ok(())
 }

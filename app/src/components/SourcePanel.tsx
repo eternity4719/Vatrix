@@ -614,7 +614,7 @@ export function SourcePanel({ tab, notice, file, info, error, job, outputOffset,
       {info && (
         <Badges>
           {info.hint && <Badge data-tone="accent">{info.hint.intro_ms > 0 ? "加密文件 · 已读取片头二维码" : "加密文件"}</Badge>}
-          {info.strong && <Badge data-tone="violet">高强度加密 · 已读取片头二维码</Badge>}
+          {info.strong && <Badge data-tone="violet">高强度加密</Badge>}
           <Badge>
             {info.width} × {info.height}
           </Badge>

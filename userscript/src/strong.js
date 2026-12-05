@@ -15,21 +15,35 @@
 const STRONG_MARK = /Vatrix\s*高强度\s+salt\s*[:：=]\s*([0-9a-f]{32})\s+codec\s*[:：=]\s*(avc1\.[0-9a-f]{6})\s+fps\s*[:：=]\s*([0-9]+)/iu;
 const STRONG_SEED = /\bseed\s*[:：=]\s*([^\s，,；;]+)/iu;
 const STRONG_AUDIO = /\baudio\s*[:：=]\s*opus\b/iu;
+/** The upload's own track is the spectrum-mirrored sound (the sound was not put in the stream). */
+const STRONG_MIRROR = /\baudio\s*[:：=]\s*mirror\b/iu;
 /** Opus packets in the stream: 20 ms, 48 kHz stereo (viewer/strong.js AUDIO_PACKET_MS). */
 const PACKET_SECONDS = 0.02;
 
 /** Carrier frame size; the hidden video is letterboxed into it. */
 const STRONG_SIZE = { width: 1920, height: 1080 };
 
-/** The high-strength parameters in a description (the prototype's way, no intro), or null. */
+/**
+ * The high-strength parameters in a line of text (a video description, or one
+ * pasted into the desktop app), for a video whose intro is gone; or null.
+ */
 export function strongMeta(text) {
   const match = STRONG_MARK.exec(text ?? '');
   if (!match) return null;
   return {
-    ...STRONG_SIZE, intro: 0, audioMirror: false,
+    ...STRONG_SIZE, intro: 0,
     salt: match[1].toLowerCase(), codec: match[2].toLowerCase(), fps: Number(match[3]),
-    seed: STRONG_SEED.exec(text)?.[1] ?? null, audio: STRONG_AUDIO.test(text),
+    seed: STRONG_SEED.exec(text)?.[1] ?? null, audio: STRONG_AUDIO.test(text), audioMirror: STRONG_MIRROR.test(text),
   };
+}
+
+/**
+ * The line `strongMeta` reads: everything a player needs but the seed, which
+ * goes in only when given (it is then public, like a seed in the intro).
+ */
+export function strongLine({ salt, codec, fps, audio, audioMirror, seed = null }) {
+  const sound = audio ? ' audio=opus' : audioMirror ? ' audio=mirror' : '';
+  return `Vatrix高强度 salt=${salt} codec=${codec} fps=${fps}${sound}${seed ? ` seed=${seed}` : ''}`;
 }
 
 /** The parameters from a version-2 intro QR (parseStrongHeader's `strong`): the carrier follows its one second. */

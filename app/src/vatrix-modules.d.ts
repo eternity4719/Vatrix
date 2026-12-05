@@ -53,6 +53,22 @@ declare module "@vatrix/audio" {
 declare module "@vatrix/strong" {
   import type { Restorer } from "@vatrix/viewer";
 
+  /** What a high-strength video needs besides the seed, as the parameters line carries it. */
+  export interface StrongParamsLine {
+    salt: string;
+    codec: string;
+    fps: number;
+    audio: boolean;
+    audioMirror: boolean;
+    seed?: string | null;
+  }
+
+  /** The parameters line in some text (`Vatrix高强度 salt=… codec=… fps=…`), or null. */
+  export function strongMeta(text: string): (StrongParamsLine & { seed: string | null }) | null;
+
+  /** Writes the line `strongMeta` reads; the seed only when given. */
+  export function strongLine(params: StrongParamsLine): string;
+
   /** What the worker reads the carrier from; `mp4` is a plain MP4 read by range. */
   export interface StrongSource {
     kind: "mp4";

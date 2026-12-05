@@ -286,7 +286,7 @@ export function ActionBar({ outputDir, onOutputDir, action, hint, job, here, sha
         </Button>
         {share && (
           <Button variant="ghost" size="small" title={share} onClick={copyShare}>
-            {copied === "done" ? "已复制" : copied === "failed" ? "复制失败" : "复制观看说明"}
+            {copied === "done" ? "已复制" : copied === "failed" ? "复制失败" : "复制观看参数"}
           </Button>
         )}
         <Button variant="ghost" size="small" onClick={() => revealItemInDir(result.output)}>

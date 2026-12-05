@@ -193,11 +193,35 @@ interface Props {
   /** Restoring a file without parameters by hand; null when that does not apply (no file, or one that carries them). */
   manual: boolean | null;
   onManual: (on: boolean) => void;
+  /** Decrypting by hand a high-strength video, from the parameters line its uploader gave. */
+  manualStrong: boolean;
+  onManualStrong: (on: boolean) => void;
+  manualLine: string;
+  onManualLine: (text: string) => void;
+  /** The pasted line holds everything but, perhaps, the seed. */
+  lineValid: boolean;
   onReset: () => void;
 }
 
 /** Every setting that decides how a video is encrypted, or how the loaded one is decrypted, in one list. */
-export function PlanPanel({ purpose, settings, onChange, hasFile, locked, strongFile, seedFromFile, duration, manual, onManual, onReset }: Props) {
+export function PlanPanel({
+  purpose,
+  settings,
+  onChange,
+  hasFile,
+  locked,
+  strongFile,
+  seedFromFile,
+  duration,
+  manual,
+  onManual,
+  manualStrong,
+  onManualStrong,
+  manualLine,
+  onManualLine,
+  lineValid,
+  onReset,
+}: Props) {
   const encrypting = purpose === "encrypt";
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -258,11 +282,53 @@ export function PlanPanel({ purpose, settings, onChange, hasFile, locked, strong
   const manualSwitch = manual !== null && (
     <Switch
       title="手动解密"
-      description="这个视频读不到 Vatrix 参数。如果它是打乱方块的视频（没有片头二维码），打开后照发布者给的参数填，再点「导出还原」"
+      description="这个视频读不到 Vatrix 参数（片头被剪掉或读不出）。如果它是加密过的视频，打开后照发布者给的参数填"
       checked={manual}
       onChange={onManual}
     />
   );
+  const kindSwitch = manual && (
+    <Switch
+      title="高强度加密的视频"
+      description={manualStrong ? "贴上发布者给的那一行参数（Vatrix高强度 salt=…），再填 seed" : "关着是打乱方块的视频：照发布者给的尺寸、tile 等填"}
+      checked={manualStrong}
+      onChange={onManualStrong}
+    />
+  );
+  if (!encrypting && manual && manualStrong) {
+    return (
+      <Card>
+        <CardTitle>解密参数</CardTitle>
+        {manualSwitch}
+        {kindSwitch}
+        <Field>
+          <Label>参数行</Label>
+          <Input
+            type="text"
+            spellCheck={false}
+            placeholder="Vatrix高强度 salt=… codec=… fps=30"
+            value={manualLine}
+            onChange={(e) => onManualLine(e.currentTarget.value)}
+          />
+          {lineValid ? (
+            <Note data-tone="muted">参数已认出。</Note>
+          ) : (
+            manualLine && <Note data-tone="error">没认出：要有 salt（32 位十六进制）、codec 和 fps，把发布者给的整行贴进来。</Note>
+          )}
+        </Field>
+        <Field>
+          <Label>seed</Label>
+          <Input type="text" spellCheck={false} value={settings.seed} onChange={(e) => set({ seed: e.currentTarget.value })} />
+        </Field>
+        <Switch
+          title="视频开头有 1 秒 Vatrix 片头"
+          description="片头还在、只是二维码读不出时打开；片头被剪掉了就关着"
+          checked={settings.intro}
+          onChange={(intro) => set({ intro })}
+        />
+      </Card>
+    );
+  }
   if (!encrypting && !locked && !strongFile && !manual) {
     return (
       <Card>
@@ -295,6 +361,7 @@ export function PlanPanel({ purpose, settings, onChange, hasFile, locked, strong
     <Card>
       <CardTitle>{encrypting ? "加密设置" : "解密参数"}</CardTitle>
       {manualSwitch}
+      {kindSwitch}
       {encrypting && (
         <Switch
           title="高强度加密"
