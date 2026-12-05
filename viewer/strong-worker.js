@@ -108,13 +108,30 @@ async function openSource(source, signal) {
     return { track, fragments, load: async (f) => buffer.slice(f.start, f.end) };
   }
   if (source.kind === 'mp4') {
+    // A range may come back shorter than asked (Tauri's asset protocol sends at most
+    // 1000 KiB a response, a keyframe group is tens of MB): ask again for the rest.
     const get = async (from, to, signal) => {
-      const response = await fetch(source.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal });
-      if (response.status === 416) return new ArrayBuffer(0); // past the end
-      if (!response.ok) throw new Error(`读取视频失败：HTTP ${response.status}`);
-      const buffer = await response.arrayBuffer();
-      // Without Range support the whole file comes back.
-      return response.status === 206 ? buffer : buffer.slice(from, to);
+      const parts = [];
+      let at = from;
+      while (at < to) {
+        const response = await fetch(source.url, { headers: { Range: `bytes=${at}-${to - 1}` }, signal });
+        if (response.status === 416) break; // past the end
+        if (!response.ok) throw new Error(`读取视频失败：HTTP ${response.status}`);
+        const buffer = await response.arrayBuffer();
+        // Without Range support the whole file comes back.
+        if (response.status !== 206) return buffer.slice(from, to);
+        if (!buffer.byteLength) break;
+        parts.push(new Uint8Array(buffer));
+        at += buffer.byteLength;
+      }
+      if (parts.length === 1) return parts[0].buffer;
+      const joined = new Uint8Array(at - from);
+      let offset = 0;
+      for (const part of parts) {
+        joined.set(part, offset);
+        offset += part.length;
+      }
+      return joined.buffer;
     };
     // Top-level boxes one header at a time, up to the moov (up front after +faststart).
     for (let at = 0; ;) {
