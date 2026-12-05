@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { styled } from "@linaria/react";
 
 import { type EncoderInfo, type PlanPreview, hardwareEncoder, planPreview } from "../ipc";
+import type { Tab } from "./TitleBar";
 import { Badge, Button, Card, CardTitle, Field, Input, Label, Note, Slider, Switch } from "./ui";
 
 /** The values the sliders offer; every one of them is valid for the core (even, margin ≤ 98). */
@@ -174,6 +175,8 @@ function strongEnough(seed: string): boolean {
 }
 
 interface Props {
+  /** Encrypting: how to encrypt. Decrypting: what the loaded file says, and the seed. */
+  purpose: Tab;
   settings: PlanSettings;
   /** Only what the user changed: the rest of `settings` may be derived (a tile fitted to the video). */
   onChange: (patch: Partial<PlanSettings>) => void;
@@ -193,8 +196,9 @@ interface Props {
   onReset: () => void;
 }
 
-/** Every setting that decides how a video is scrambled, in one list. */
-export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, seedFromFile, duration, manual, onManual, onReset }: Props) {
+/** Every setting that decides how a video is encrypted, or how the loaded one is decrypted, in one list. */
+export function PlanPanel({ purpose, settings, onChange, hasFile, locked, strongFile, seedFromFile, duration, manual, onManual, onReset }: Props) {
+  const encrypting = purpose === "encrypt";
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // undefined while detecting, null when no hardware encoder initialises.
@@ -205,8 +209,8 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
   // A scrambled file's own tile may lie off this video's stops (an old 32 on 1080p): show it where it is.
   const stops = locked && !fitted.includes(tile) ? [...fitted, tile].sort((a, b) => a - b) : fitted;
   const set = (patch: Partial<PlanSettings>) => onChange(patch);
-  // Only a plain video can be encrypted this way; a scrambled one is restored with its own plan.
-  const strong = settings.strong && !locked && !manual;
+  // Only encrypting chooses the mode; a file to decrypt brings its own.
+  const strong = settings.strong && encrypting;
   const seedIsNumber = /^[0-9]{1,40}$/.test(settings.seed);
 
   useEffect(() => {
@@ -241,10 +245,38 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
     };
   }, [width, height, tile, margin]);
 
+  if (!encrypting && !hasFile) {
+    return (
+      <Card>
+        <CardTitle>解密参数</CardTitle>
+        <Note data-tone="muted">载入加密过的视频后，这里显示从片头二维码读到的参数。</Note>
+      </Card>
+    );
+  }
+
+  // A file without parameters: decrypting it means describing it by hand, or it is not encrypted at all.
+  const manualSwitch = manual !== null && (
+    <Switch
+      title="手动解密"
+      description="这个视频读不到 Vatrix 参数。如果它是打乱方块的视频（没有片头二维码），打开后照发布者给的参数填，再点「导出还原」"
+      checked={manual}
+      onChange={onManual}
+    />
+  );
+  if (!encrypting && !locked && !strongFile && !manual) {
+    return (
+      <Card>
+        <CardTitle>解密参数</CardTitle>
+        {manualSwitch}
+        <Note data-tone="muted">不是加密过的视频的话，请到「加密」页处理。</Note>
+      </Card>
+    );
+  }
+
   if (strongFile) {
     return (
       <Card>
-        <CardTitle>编码参数</CardTitle>
+        <CardTitle>解密参数</CardTitle>
         <Note data-tone="muted">高强度加密的视频：其余参数都在片头二维码里，播放只需要 seed。</Note>
         <Field>
           <Label>seed</Label>
@@ -261,8 +293,9 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
 
   return (
     <Card>
-      <CardTitle>编码参数</CardTitle>
-      {!locked && !manual && (
+      <CardTitle>{encrypting ? "加密设置" : "解密参数"}</CardTitle>
+      {manualSwitch}
+      {encrypting && (
         <Switch
           title="高强度加密"
           description="画面和声音整个压缩加密成数据方块，没有 seed 谁也看不到内容；画质降到约 2.5 Mbps，观众要登录 B 站才能看"
@@ -330,7 +363,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
         !hasFile && <Note data-tone="muted">载入视频后，这里会显示它被切成多少格。</Note>
       )}
       {/* YouTube makes a Short of any upload that is not landscape and at most three minutes long. */}
-      {!locked && !manual && preview && duration !== null && duration <= 180 && preview.upload_height >= preview.upload_width && (
+      {encrypting && preview && duration !== null && duration <= 180 && preview.upload_height >= preview.upload_width && (
         <Note data-tone="muted">
           竖屏或方形、3 分钟以内的视频传 YouTube 会变成 Shorts，那里还原不了；观众要在油猴菜单点「Vatrix：还原参数」跳到普通播放页。传 B 站不受影响。
         </Note>
@@ -341,7 +374,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
         <Label>seed（数字或任意文字）</Label>
         <SeedRow>
           <Input type="text" spellCheck={false} value={settings.seed} onChange={(e) => set({ seed: e.currentTarget.value })} />
-          {!locked && (
+          {encrypting && (
             <Button
               size="small"
               title={strong ? "换成一个随机的 38 位数字（约 126 位强度）" : "换成一个随机的 12 位数字"}
@@ -395,7 +428,7 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
         <Switch
           title="片头二维码"
           description={
-            manual
+            !encrypting
               ? "视频开头有 1 秒 Vatrix 片头（解密时跳过）"
               : "在片头第一秒显示含编码参数的二维码，供解码方读取"
           }
@@ -403,13 +436,15 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
           disabled={locked}
           onChange={(intro) => set({ intro })}
         />
-        <Switch
-          title="把 seed 也写进二维码"
-          description={settings.intro ? "任何装了脚本的人都能直接观看" : "需要先打开片头二维码"}
-          checked={settings.seedInIntro}
-          disabled={!settings.intro}
-          onChange={(seedInIntro) => set({ seedInIntro })}
-        />
+        {encrypting && (
+          <Switch
+            title="把 seed 也写进二维码"
+            description={settings.intro ? "任何装了脚本的人都能直接观看" : "需要先打开片头二维码"}
+            checked={settings.seedInIntro}
+            disabled={!settings.intro}
+            onChange={(seedInIntro) => set({ seedInIntro })}
+          />
+        )}
         <Switch
           title="音频频谱翻转"
           description="164 Hz–10 kHz 上下颠倒；观众端实时还原"
@@ -442,21 +477,13 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
           旧版文件：音频还做了 {settings.audioMs} ms 分块倒放{settings.audio ? "和频谱翻转" : ""}，解密时一并还原。
         </Note>
       )}
-      {/* A video without parameters may still be someone's scrambled upload: restoring it by hand
-          is the rare case, so it sits below everything that encrypts. */}
-      {manual !== null && (
-        <Switch
-          title="手动解密"
-          description="载入的是别人打乱方块的视频、但没有片头二维码也读不到参数：打开后照发布者给的参数填，再点「解密还原」"
-          checked={manual}
-          onChange={onManual}
-        />
+      {encrypting && (
+        <ResetRow>
+          <Button variant="ghost" size="small" onClick={onReset}>
+            恢复默认设置
+          </Button>
+        </ResetRow>
       )}
-      <ResetRow>
-        <Button variant="ghost" size="small" onClick={onReset}>
-          恢复默认设置
-        </Button>
-      </ResetRow>
     </Card>
   );
 }

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { styled } from "@linaria/react";
 
-import { ActionBar, type JobState } from "./components/ActionBar";
+import { type Action, ActionBar, type JobState } from "./components/ActionBar";
 import { PixelField } from "./components/PixelField";
 import { MARGIN_RANGE, PlanPanel, type PlanSettings, randomStrongSeed, snapToRange, tileStops } from "./components/PlanPanel";
 import { nearestStop } from "./components/ui";
-import { SourcePanel } from "./components/SourcePanel";
-import { TitleBar } from "./components/TitleBar";
+import { type JobView, SourcePanel } from "./components/SourcePanel";
+import { type Tab, TitleBar } from "./components/TitleBar";
 import {
   type FramePair,
   type Mode,
@@ -91,35 +91,81 @@ function loadSettings(): typeof DEFAULT_SETTINGS {
 
 const IDLE_JOB: JobState = { running: false, paused: false, mode: null, progress: null, result: null, error: null, cancelled: false };
 
+/** One tab's video: the file, what probing it found (or why it failed), and a word about how it got here. */
+interface Workspace {
+  file: string | null;
+  info: VideoInfo | null;
+  error: string | null;
+  notice: string | null;
+}
+
+const EMPTY: Workspace = { file: null, info: null, error: null, notice: null };
+const MODE_OF: Record<Tab, Mode> = { encrypt: "scramble", decrypt: "restore" };
+const NO_JOB: JobView = { running: false, mode: null, output: null, live: null };
+
+/** A file's own values for decrypting it: everything its tag or intro carries. */
+function decryptSettings(info: VideoInfo, ownSeed: string): Partial<PlanSettings> {
+  if (info.strong) {
+    // Only the seed matters for playing it; like a tile file's, it stays the file's own.
+    return { width: info.width, height: info.height, seed: info.strong.seed ?? ownSeed };
+  }
+  const hint = info.hint;
+  if (!hint) return { width: info.width, height: info.height };
+  return {
+    width: hint.width,
+    height: hint.height,
+    tile: hint.tile,
+    margin: hint.margin,
+    invert: hint.invert ?? false,
+    intro: hint.intro_ms > 0,
+    audio: hint.audio_mirror,
+    audioMs: hint.audio_ms,
+    // Not in the intro: most likely the user's own upload, so start from their seed.
+    seed: hint.seed ?? ownSeed,
+  };
+}
+
 function App() {
-  const [file, setFile] = useState<string | null>(null);
-  const [info, setInfo] = useState<VideoInfo | null>(null);
-  const [probeError, setProbeError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("encrypt");
+  // Each tab has its own video: the one to encrypt, and the one to decrypt.
+  const [workspaces, setWorkspaces] = useState<Record<Tab, Workspace>>({ encrypt: EMPTY, decrypt: EMPTY });
   /** The user's own choices, saved between runs. */
   const [settings, setSettings] = useState(loadSettings);
   /**
-   * What the loaded file decides: its size, and for a scrambled file every
-   * value its tag or intro carries. Kept apart so restoring someone else's
+   * What the file to decrypt decides: its size, and for an encrypted file every
+   * value its tag or intro carries. Kept apart so decrypting someone else's
    * file never leaves their seed or switches in the saved settings.
    */
   const [fileSettings, setFileSettings] = useState<Partial<PlanSettings> | null>(null);
-  // A file with no tag or readable intro, which the user says is scrambled and describes by hand.
+  // A file to decrypt with no tag or readable intro, which the user describes by hand.
   const [manual, setManual] = useState(false);
-  const merged: PlanSettings = { ...settings, ...fileSettings };
-  // A video to scramble gets the saved tile moved to the nearest one dividing its size;
+
+  const encrypting = workspaces.encrypt;
+  const decrypting = workspaces.decrypt;
+  const source = { ...settings, ...(encrypting.info ? { width: encrypting.info.width, height: encrypting.info.height } : {}) };
+  // A video to encrypt gets the saved tile moved to the nearest one dividing its size;
   // the saved value stays, so a differently sized video gets its own nearest.
-  const plan: PlanSettings =
-    info?.hint || manual ? merged : { ...merged, tile: nearestStop(tileStops(merged.width, merged.height), merged.tile) };
+  const encryptPlan: PlanSettings = { ...source, tile: nearestStop(tileStops(source.width, source.height), source.tile) };
+  // Decrypting follows the file; it never encrypts with high strength.
+  const decryptPlan: PlanSettings = { ...settings, ...fileSettings, strong: false };
+  const plan = tab === "encrypt" ? encryptPlan : decryptPlan;
+  const here = workspaces[tab];
+
   // Read when a file loads, to prefill the seed of a file that does not carry one.
   const ownSeed = useRef(settings.seed);
   ownSeed.current = settings.seed;
   const [job, setJob] = useState<JobState>(IDLE_JOB);
+  // The tab whose video the job is about: its outcome shows there.
+  const [jobTab, setJobTab] = useState<Tab | null>(null);
   const cancelling = useRef(false);
   // Read by the close handler, which is registered once.
   const running = useRef(false);
   running.current = job.running;
   // Settles once the running job has stopped and cleaned up after itself.
   const jobSettled = useRef<Promise<void>>(Promise.resolve());
+  // Read by the file loader, a stable callback.
+  const current = useRef({ tab, workspaces, job, jobTab });
+  current.current = { tab, workspaces, job, jobTab };
 
   // Closing mid-job would kill ffmpeg without cleaning up (a .part next to the
   // video, scratch audio in TEMP): ask, then cancel and wait before closing.
@@ -172,46 +218,55 @@ function App() {
     localStorage.setItem(STRONG_DEFAULT_KEY, "1");
   }, [settings]);
 
-  // Probing a scrambled file reads its intro and takes longer than a plain one:
+  // Probing an encrypted file reads its intro and takes longer than a plain one:
   // only the newest file's answer may land.
   const latestProbe = useRef(0);
 
-  const onFile = useCallback(async (path: string) => {
+  const setWorkspace = (target: Tab, workspace: Workspace) => setWorkspaces((all) => ({ ...all, [target]: workspace }));
+
+  /**
+   * Loads a video into the current tab, or `into` a given one. An encrypted
+   * video belongs to the decrypt tab whichever tab it was dropped on; a plain
+   * one dropped on the decrypt tab stays there (it may be one to decrypt by hand).
+   */
+  const onFile = useCallback(async (path: string, into?: Tab) => {
+    const now = current.current;
+    const from = into ?? now.tab;
+    if (now.job.running && now.jobTab === from) return; // its video is being worked on
     const probe = ++latestProbe.current;
-    setFile(path);
-    setInfo(null);
-    setFileSettings(null);
-    setManual(false);
-    setProbeError(null);
-    setJob(IDLE_JOB);
-    setLive(null);
+    const before = now.workspaces[from];
+    setWorkspace(from, { file: path, info: null, error: null, notice: null });
     try {
       const probed = await probeVideo(path);
       if (probe !== latestProbe.current) return;
-      setInfo(probed);
-      // A scrambled file knows its own geometry; anything else is treated as an original.
-      const hint = probed.hint;
-      setFileSettings(
-        probed.strong
-          ? // Only the seed matters for playing it; like a tile file's, it stays the file's own.
-            { width: probed.width, height: probed.height, seed: probed.strong.seed ?? ownSeed.current }
-          : hint
-          ? {
-              width: hint.width,
-              height: hint.height,
-              tile: hint.tile,
-              margin: hint.margin,
-              invert: hint.invert ?? false,
-              intro: hint.intro_ms > 0,
-              audio: hint.audio_mirror,
-              audioMs: hint.audio_ms,
-              // Not in the intro: most likely the user's own upload, so start from their seed.
-              seed: hint.seed ?? ownSeed.current,
-            }
-          : { width: probed.width, height: probed.height },
-      );
+      const target: Tab = probed.hint || probed.strong ? "decrypt" : from;
+      const latest = current.current;
+      if (latest.job.running && latest.jobTab === target) {
+        setWorkspace(from, { ...before, notice: "这是加密过的视频，但「解密」页正在导出，等它结束再载入。" });
+        return;
+      }
+      if (target !== from) {
+        setWorkspace(from, before);
+        setTab(target);
+      }
+      setWorkspace(target, {
+        file: path,
+        info: probed,
+        error: null,
+        notice: target !== from ? "这个视频已经加密过了，已转到「解密」页。" : null,
+      });
+      if (target === "decrypt") {
+        setFileSettings(decryptSettings(probed, ownSeed.current));
+        setManual(false);
+      }
+      // The last job's outcome was about the video this tab had.
+      if (!latest.job.running && latest.jobTab === target) {
+        setJob(IDLE_JOB);
+        setJobTab(null);
+        setLive(null);
+      }
     } catch (reason) {
-      if (probe === latestProbe.current) setProbeError(String(reason));
+      if (probe === latestProbe.current) setWorkspace(from, { file: path, info: null, error: String(reason), notice: null });
     }
   }, []);
 
@@ -221,15 +276,18 @@ function App() {
     });
   }, [onFile]);
 
-  async function run(mode: Mode) {
-    if (!file) return;
+  async function run() {
+    const { file, info } = here;
+    if (!file || !info) return;
+    const mode = MODE_OF[tab];
     setJob({ ...IDLE_JOB, running: true, mode });
+    setJobTab(tab);
     setJobPlan(plan);
     cancelling.current = false;
     setLive(null);
     // A file restored by hand has no tag to say so; its intro switch does.
-    const inputIntro = info?.hint ? info.hint.intro_ms / 1000 : manual && plan.intro ? INTRO_SECONDS : 0;
-    setOutputOffset(mode === "scramble" ? (plan.intro ? INTRO_SECONDS : 0) : -inputIntro);
+    const inputIntro = info.hint ? info.hint.intro_ms / 1000 : manual && plan.intro ? INTRO_SECONDS : 0;
+    setOutputOffset(mode === "scramble" ? (plan.intro || plan.strong ? INTRO_SECONDS : 0) : -inputIntro);
     const onProgress = (progress: JobState["progress"]) => setJob((current) => ({ ...current, progress }));
     try {
       const pending = mode === "scramble" && plan.strong
@@ -290,7 +348,7 @@ function App() {
     if (!(await cancelJob())) cancelling.current = false;
   }
 
-  // What a viewer needs for the file just scrambled, as it was actually made.
+  // What a viewer needs for the file just encrypted, as it was actually made.
   const result = job.result;
   const share =
     job.mode !== "scramble" || !result || !jobPlan
@@ -307,18 +365,20 @@ function App() {
   // Bumped to open the player, after loading a file to watch it restored.
   const [playRequest, setPlayRequest] = useState(0);
 
-  /** Loads the file just scrambled and plays it restored: what viewers with the script will see. */
+  /** Opens the file just encrypted in the decrypt tab and plays it: what viewers with the script will see. */
   function previewOutput(path: string) {
-    onFile(path);
+    setTab("decrypt");
+    onFile(path, "decrypt");
     setPlayRequest((n) => n + 1);
   }
 
   /**
-   * Restoring a file that carries no parameters: everything becomes the file's
+   * Decrypting a file that carries no parameters: everything becomes the file's
    * own, typed in by hand, so none of it lands in the saved settings. The size
    * starts at the file's, which is the upload size and usually needs correcting.
    */
   function setManualRestore(on: boolean) {
+    const info = decrypting.info;
     if (!info) return;
     setManual(on);
     const size = { width: info.width, height: info.height };
@@ -353,11 +413,14 @@ function App() {
     if (reset) setSettings((current) => ({ ...freshDefaults(), outputDir: current.outputDir }));
   }
 
-  /** An edit in the panel goes to whoever owns the value: the file or the saved settings. */
-  // Only the changed values come in, so a tile fitted to this video never
-  // overwrites the saved one unless the user moves the slider.
+  /**
+   * An edit in the panel goes to whoever owns the value: when decrypting, the
+   * file's own values stay the file's; everything else is the saved settings.
+   * Only the changed values come in, so a tile fitted to this video never
+   * overwrites the saved one unless the user moves the slider.
+   */
   function changePlan(patch: Partial<PlanSettings>) {
-    const fileKeys = new Set(Object.keys(fileSettings ?? {}));
+    const fileKeys = new Set(tab === "decrypt" ? Object.keys(fileSettings ?? {}) : []);
     const own: Partial<PlanSettings> = {};
     const theFile: Partial<PlanSettings> = {};
     for (const [key, value] of Object.entries(patch)) Object.assign(fileKeys.has(key) ? theFile : own, { [key]: value });
@@ -370,50 +433,92 @@ function App() {
     if (await setJobPaused(paused)) setJob((current) => (current.running ? { ...current, paused } : current));
   }
 
+  // The tab's one button, and what to do next.
+  const info = here.info;
+  const encryptedFile = Boolean(info?.hint || info?.strong);
+  let action: Action;
+  let hint: string;
+  if (tab === "encrypt") {
+    action = { label: "开始加密", tone: "primary", disabled: !info };
+    hint = !here.file
+      ? "先在左边选择要加密的视频"
+      : here.error
+        ? "这个文件读不了，换一个视频试试"
+        : !info
+          ? "正在读取视频…"
+          : plan.strong
+            ? "高强度加密：画面和声音一起加密，上传 B 站。确认设置后点「开始加密」"
+            : "打乱方块：B 站和 YouTube 都能用。确认设置后点「开始加密」";
+  } else {
+    const exportable = Boolean(info?.hint) || manual;
+    action = {
+      label: "导出还原",
+      tone: "violet",
+      disabled: !info || !exportable,
+      title: info?.strong ? "高强度加密的视频只能播放，不能导出" : undefined,
+    };
+    hint = !here.file
+      ? "先在左边载入加密过的视频"
+      : here.error
+        ? "这个文件读不了，换一个视频试试"
+        : !info
+          ? "正在读取视频…"
+          : info.strong
+            ? "高强度加密的视频：在左边直接播放，画面和声音实时解密"
+            : exportable
+              ? "可以在左边直接播放，或点「导出还原」存成普通视频"
+              : "这个视频读不到 Vatrix 参数；打乱方块的视频可以在右边打开「手动解密」";
+  }
+
   return (
     <>
       <PixelField />
       <Frame>
-        <TitleBar />
+        <TitleBar tab={tab} onTab={setTab} />
         <Main>
           <SourceColumn>
             <SourcePanel
-              file={file}
+              key={tab}
+              tab={tab}
+              notice={here.notice}
+              file={here.file}
               info={info}
-              error={probeError}
-              job={{ running: job.running, mode: job.mode, output: job.result?.output ?? null, live }}
+              error={here.error}
+              job={jobTab === tab ? { running: job.running, mode: job.mode, output: job.result?.output ?? null, live } : NO_JOB}
               outputOffset={outputOffset}
               playParams={{
-                width: plan.width,
-                height: plan.height,
-                tile: plan.tile,
-                margin: plan.margin,
-                seed: plan.seed,
-                invert: plan.invert,
-                audioMirror: plan.audio,
-                audioMs: plan.audioMs,
+                width: decryptPlan.width,
+                height: decryptPlan.height,
+                tile: decryptPlan.tile,
+                margin: decryptPlan.margin,
+                seed: decryptPlan.seed,
+                invert: decryptPlan.invert,
+                audioMirror: decryptPlan.audio,
+                audioMs: decryptPlan.audioMs,
               }}
               onFile={onFile}
               playRequest={playRequest}
               previewPlan={
                 // A high-strength upload has no tiles to preview; it shows its carrier instead.
-                info && !info.hint && !info.strong && !manual && !plan.strong
+                tab === "encrypt" && info && !plan.strong
                   ? { width: plan.width, height: plan.height, tile: plan.tile, margin: plan.margin, seed: plan.seed, invert: plan.invert }
                   : null
               }
-              previewStrong={Boolean(info && !info.hint && !info.strong && !manual && plan.strong)}
+              previewStrong={Boolean(tab === "encrypt" && info && plan.strong)}
             />
           </SourceColumn>
           <SettingsColumn>
             <PlanPanel
+              key={tab}
+              purpose={tab}
               settings={plan}
               hasFile={Boolean(info)}
-              locked={Boolean(info?.hint)}
-              strongFile={Boolean(info?.strong)}
-              seedFromFile={info?.hint ? Boolean(info.hint.seed) : info?.strong ? Boolean(info.strong.seed) : null}
+              locked={tab === "decrypt" && Boolean(info?.hint)}
+              strongFile={tab === "decrypt" && Boolean(info?.strong)}
+              seedFromFile={tab === "decrypt" && info?.hint ? Boolean(info.hint.seed) : tab === "decrypt" && info?.strong ? Boolean(info.strong.seed) : null}
               onReset={resetSettings}
               duration={info?.duration ?? null}
-              manual={info && !info.hint && !info.strong ? manual : null}
+              manual={tab === "decrypt" && info && !encryptedFile ? manual : null}
               onManual={setManualRestore}
               onChange={changePlan}
             />
@@ -422,12 +527,12 @@ function App() {
         <ActionBar
           outputDir={settings.outputDir}
           onOutputDir={(outputDir) => setSettings((current) => ({ ...current, outputDir }))}
-          canRun={Boolean(file && info && !info.strong)}
-          blocked={info?.strong ? "高强度加密的视频不能导出还原，点上方「还原播放」直接看" : null}
-          scrambled={Boolean(info?.hint) || manual}
+          action={action}
+          hint={hint}
+          job={job}
+          here={jobTab === tab}
           share={share}
           onPreview={previewOutput}
-          job={job}
           onRun={run}
           onPause={pause}
           onCancel={cancel}

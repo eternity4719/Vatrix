@@ -5,6 +5,7 @@ import { styled } from "@linaria/react";
 
 import { type FramePair, type Mode, type PreviewParams, type VideoInfo, scramblePreview, snapshotUrl, strongPreview } from "../ipc";
 import { type PlayParams, Player } from "./Player";
+import type { Tab } from "./TitleBar";
 import { Badge, Button, Card, Note } from "./ui";
 
 const VIDEO_EXTENSIONS = ["mp4", "mkv", "mov", "webm", "m4v", "flv", "avi", "wmv", "ts", "m2ts", "mts", "mpg", "mpeg", "3gp"];
@@ -291,6 +292,10 @@ export interface JobView {
 }
 
 interface Props {
+  /** Encrypting shows the source and its encrypted preview; decrypting plays the file restored. */
+  tab: Tab;
+  /** Said once above the file, e.g. why it moved here from the other tab. */
+  notice: string | null;
   file: string | null;
   info: VideoInfo | null;
   error: string | null;
@@ -486,16 +491,21 @@ function LiveCanvas({ image }: { image: ImageData }) {
   return <canvas ref={ref} />;
 }
 
+/** The drop target's words for each tab. */
+const DROP_TEXT: Record<Tab, { title: string; detail: string }> = {
+  encrypt: { title: "把要加密的视频拖到这里", detail: "支持 mp4、mkv、mov、flv 等常见格式" },
+  decrypt: { title: "把加密过的视频拖到这里", detail: "读到片头二维码就自动识别参数，可以直接播放" },
+};
+
 /** The video being worked on: a drop target while empty, then its details and live or scrubbable frames. */
-export function SourcePanel({ file, info, error, job, outputOffset, playParams, onFile, playRequest, previewPlan, previewStrong }: Props) {
+export function SourcePanel({ tab, notice, file, info, error, job, outputOffset, playParams, onFile, playRequest, previewPlan, previewStrong }: Props) {
   const [dragging, setDragging] = useState(false);
   const [seconds, setSeconds] = useState(0);
-  const [view, setView] = useState<"frames" | "play">("frames");
-  useEffect(() => {
-    if (playRequest > 0) setView("play");
-  }, [playRequest]);
-  // A running job shows its live frames instead.
-  const playing = view === "play" && !job.running && Boolean(info);
+  // Decrypting is mostly watching: a file opens playing.
+  const [view, setView] = useState<"frames" | "play">("play");
+  useEffect(() => setView("play"), [file, playRequest]);
+  // Only the decrypt tab plays; a running job shows its live frames instead.
+  const playing = tab === "decrypt" && view === "play" && !job.running && Boolean(info);
   const duration = info?.duration ?? 0;
 
   // A new file opens at its middle, like the old single snapshot did.
@@ -560,8 +570,8 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
     return (
       <Drop data-active={dragging}>
         <img src="/icon.png" alt="" aria-hidden="true" />
-        <h3>{dragging ? "松开即可载入" : "把视频拖到这里"}</h3>
-        <p>支持 mp4、mkv、mov、flv 等常见格式；加密后的文件拖进来会自动识别参数</p>
+        <h3>{dragging ? "松开即可载入" : DROP_TEXT[tab].title}</h3>
+        <p>{DROP_TEXT[tab].detail}</p>
         <Button variant="primary" onClick={pick}>
           选择视频…
         </Button>
@@ -570,8 +580,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
   }
 
   const name = file.split(/[\\/]/).pop() ?? file;
-  const scrambledInput = job.mode ? job.mode === "restore" : Boolean(info?.hint || info?.strong);
-  const labels = scrambledInput ? ["加密画面", "还原后"] : ["原画面", "加密后"];
+  const labels = tab === "decrypt" ? ["加密画面", "还原后"] : ["原画面", "加密后"];
   const paired = job.running || Boolean(job.output) || previewing;
   const placeholder = error ? "无法读取这个文件" : "正在读取…";
 
@@ -587,14 +596,16 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
             {file}
           </div>
         </div>
-        <ViewSwitch role="group" aria-label="显示方式">
-          <button type="button" aria-pressed={!playing} onClick={() => setView("frames")} disabled={job.running}>
-            画面预览
-          </button>
-          <button type="button" aria-pressed={playing} onClick={() => setView("play")} disabled={job.running || !info}>
-            {info?.hint || info?.strong ? "还原播放" : "播放"}
-          </button>
-        </ViewSwitch>
+        {tab === "decrypt" && (
+          <ViewSwitch role="group" aria-label="显示方式">
+            <button type="button" aria-pressed={playing} onClick={() => setView("play")} disabled={job.running || !info}>
+              播放
+            </button>
+            <button type="button" aria-pressed={!playing} onClick={() => setView("frames")} disabled={job.running}>
+              逐帧对比
+            </button>
+          </ViewSwitch>
+        )}
         <Button variant="ghost" size="small" onClick={pick} disabled={job.running}>
           更换视频
         </Button>
@@ -613,6 +624,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
           <Badge>{info.has_audio ? `音轨 ${info.audio_channels} 声道` : "无音轨"}</Badge>
         </Badges>
       )}
+      {notice && <Note>{notice}</Note>}
       {error && <Note data-tone="error">{error}</Note>}
       {skipped > 0 && <Note data-tone="muted">一次只处理一个视频，已载入第一个，另外 {skipped} 个没有载入。</Note>}
 

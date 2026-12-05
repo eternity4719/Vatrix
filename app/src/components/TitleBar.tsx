@@ -34,14 +34,13 @@ const Bar = styled.header`
   }
 `;
 
-/** Everything left of the window buttons drags the window; double-click maximizes. */
+/** The brand and the empty stretch before the window buttons drag the window; double-click maximizes. */
 const Brand = styled.div`
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: 1;
-  min-width: 0;
-  padding-left: 14px;
+  flex: none;
+  padding: 0 18px 0 14px;
 
   img {
     width: 18px;
@@ -65,6 +64,57 @@ const Brand = styled.div`
     color: var(--text-3);
     pointer-events: none;
   }
+`;
+
+/** What the app is doing: encrypting a video or decrypting one. */
+const Tabs = styled.nav`
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+
+  button {
+    position: relative;
+    padding: 0 18px;
+    border: 0;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 200ms var(--ease), background-color 200ms var(--ease);
+  }
+
+  button:hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  button[aria-selected="true"] {
+    color: #fff;
+  }
+
+  /* The selected tab sits on the lit seam: its own underline in the tab's colour. */
+  button[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+  }
+
+  button[data-tab="decrypt"][aria-selected="true"]::after {
+    background: var(--violet);
+    box-shadow: 0 0 10px var(--violet);
+  }
+`;
+
+const Drag = styled.div`
+  flex: 1;
+  min-width: 0;
 `;
 
 const Controls = styled.div`
@@ -105,8 +155,15 @@ const Controls = styled.div`
   }
 `;
 
-/** The window's own title bar: the app draws it so it matches the rest of the UI. */
-export function TitleBar() {
+export type Tab = "encrypt" | "decrypt";
+
+const TAB_LABELS: [Tab, string][] = [
+  ["encrypt", "加密"],
+  ["decrypt", "解密"],
+];
+
+/** The window's own title bar, with the app's two tabs: the app draws it so it matches the rest of the UI. */
+export function TitleBar({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -127,6 +184,14 @@ export function TitleBar() {
         <strong>Vatrix</strong>
         <span>混映</span>
       </Brand>
+      <Tabs role="tablist" aria-label="功能">
+        {TAB_LABELS.map(([id, label]) => (
+          <button key={id} type="button" role="tab" data-tab={id} aria-selected={tab === id} onClick={() => onTab(id)}>
+            {label}
+          </button>
+        ))}
+      </Tabs>
+      <Drag data-tauri-drag-region />
       <Controls>
         <button type="button" aria-label="最小化" onClick={() => window.minimize()}>
           <svg viewBox="0 0 10 10" aria-hidden="true">

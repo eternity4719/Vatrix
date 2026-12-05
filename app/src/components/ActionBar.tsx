@@ -155,21 +155,30 @@ const Actions = styled.div`
   flex: none;
 `;
 
+/** The tab's one button: what it says, its colour, and whether it can run now (and if not, why). */
+export interface Action {
+  label: string;
+  tone: "primary" | "violet";
+  disabled: boolean;
+  title?: string;
+}
+
 interface Props {
   outputDir: string;
   onOutputDir: (dir: string) => void;
-  canRun: boolean;
-  /** Why the loaded file cannot be processed here at all, shown in place of the usual hint. */
-  blocked: string | null;
-  /** The loaded file carries Vatrix parameters, so it can only be restored. */
-  scrambled: boolean;
+  /** The tab's button, or null when the tab has nothing to run. */
+  action: Action | null;
+  /** What to do next, shown while no job of this tab has anything to say. */
+  hint: string;
+  /** The app's one job; its progress shows on either tab, its outcome only on its own (`here`). */
   job: JobState;
-  /** After a scramble: the parameters line viewers need, see `shareText`. */
+  here: boolean;
+  /** After an encryption: the line viewers need, see `shareText`. */
   share: string | null;
-  onRun: (mode: Mode) => void;
+  onRun: () => void;
   onPause: (paused: boolean) => void;
   onCancel: () => void;
-  /** Loads a scrambled output and plays it restored. */
+  /** Opens an encrypted output in the decrypt tab and plays it. */
   onPreview: (path: string) => void;
 }
 
@@ -212,8 +221,8 @@ function formatDuration(seconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
-/** Where results go, how the current job is doing, and the two things the app does. */
-export function ActionBar({ outputDir, onOutputDir, canRun, blocked, scrambled, job, share, onRun, onPause, onCancel, onPreview }: Props) {
+/** Where results go, how the current job is doing, and the tab's one action. */
+export function ActionBar({ outputDir, onOutputDir, action, hint, job, here, share, onRun, onPause, onCancel, onPreview }: Props) {
   const rate = useRate(job);
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
   useEffect(() => setCopied("idle"), [share]);
@@ -253,6 +262,8 @@ export function ActionBar({ outputDir, onOutputDir, canRun, blocked, scrambled, 
         <ProgressBar ratio={ratio} tone={job.mode === "restore" ? "violet" : "accent"} paused={job.paused} />
       </>
     );
+  } else if (!here) {
+    status = <span className="hint">{hint}</span>;
   } else if (job.cancelled) {
     status = <span className="hint">已取消{verb}，没有生成文件</span>;
   } else if (job.error) {
@@ -270,7 +281,9 @@ export function ActionBar({ outputDir, onOutputDir, canRun, blocked, scrambled, 
         <span className="text" title={result.output}>
           {result.frames} 帧 · 隐藏视频约 {result.hidden_kbps} kbps · {sound}
         </span>
-        {/* The desktop player cannot decrypt it; only the browser script plays it. */}
+        <Button variant="ghost" size="small" title="在「解密」页打开加密后的视频，解密播放" onClick={() => onPreview(result.output)}>
+          看效果
+        </Button>
         {share && (
           <Button variant="ghost" size="small" title={share} onClick={copyShare}>
             {copied === "done" ? "已复制" : copied === "failed" ? "复制失败" : "复制观看说明"}
@@ -292,8 +305,8 @@ export function ActionBar({ outputDir, onOutputDir, canRun, blocked, scrambled, 
           {result.invert_off_for_hdr && " · HDR 视频不支持反色，已自动关闭"}
         </span>
         {job.mode === "scramble" && (
-          <Button variant="ghost" size="small" title="载入加密后的视频，按观众端的方式实时还原播放" onClick={() => onPreview(result.output)}>
-            看还原效果
+          <Button variant="ghost" size="small" title="在「解密」页打开加密后的视频，按观众端的方式实时还原播放" onClick={() => onPreview(result.output)}>
+            看效果
           </Button>
         )}
         {share && (
@@ -307,13 +320,6 @@ export function ActionBar({ outputDir, onOutputDir, canRun, blocked, scrambled, 
       </div>
     );
   } else {
-    const hint = blocked
-      ? blocked
-      : !canRun
-      ? "先在左侧选择一个视频"
-      : scrambled
-        ? "这是加密过的视频，参数已读出，点「解密还原」"
-        : "参数确认后，点「加密打乱」";
     status = <span className="hint">{hint}</span>;
   }
 
@@ -345,25 +351,11 @@ export function ActionBar({ outputDir, onOutputDir, canRun, blocked, scrambled, 
             </Button>
           </>
         )}
-        {/* Each file goes one way only: restoring a plain video or scrambling a scrambled one gives garbage. */}
-        <Button
-          variant="violet"
-          size="large"
-          disabled={!canRun || busy || !scrambled}
-          title={canRun && !scrambled ? "这个视频没有 Vatrix 参数，不是加密过的视频" : undefined}
-          onClick={() => onRun("restore")}
-        >
-          解密还原
-        </Button>
-        <Button
-          variant="primary"
-          size="large"
-          disabled={!canRun || busy || scrambled}
-          title={canRun && scrambled ? "这个视频已经加密过了" : undefined}
-          onClick={() => onRun("scramble")}
-        >
-          加密打乱
-        </Button>
+        {action && (
+          <Button variant={action.tone} size="large" disabled={action.disabled || busy} title={action.title} onClick={onRun}>
+            {action.label}
+          </Button>
+        )}
       </Actions>
     </Bar>
   );

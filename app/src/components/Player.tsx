@@ -399,7 +399,7 @@ export function Player({
     const element = video.current;
     if (!element || !url || !info.has_audio) return;
     if (audioMs > 0) {
-      setAudioNote(restore ? "旧格式音频（分块倒放）无法实时还原，请用「解密还原」导出。" : null);
+      setAudioNote(restore ? "旧格式音频（分块倒放）无法实时还原，请用「导出还原」。" : null);
       return;
     }
     if (!audioMirror || !restore) {
@@ -468,7 +468,7 @@ export function Player({
               const code = e.currentTarget.error?.code;
               setLoadError(
                 code === 4
-                  ? `WebView 无法直接播放这个视频（${info.codec.toUpperCase()}）。可以先用「解密还原」导出再看。`
+                  ? `WebView 无法直接播放这个视频（${info.codec.toUpperCase()}）。可以先用「导出还原」导出再看。`
                   : `视频加载失败（错误 ${code ?? "?"}）`,
               );
             }}
