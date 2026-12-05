@@ -262,14 +262,6 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
   return (
     <Card>
       <CardTitle>编码参数</CardTitle>
-      {manual !== null && (
-        <Switch
-          title="手动解密"
-          description="没有片头二维码、也读不到参数的加密视频：打开后照发布者给的参数填，再点「解密还原」"
-          checked={manual}
-          onChange={onManual}
-        />
-      )}
       {!locked && !manual && (
         <Switch
           title="高强度加密"
@@ -449,6 +441,16 @@ export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, see
         <Note data-tone="muted">
           旧版文件：音频还做了 {settings.audioMs} ms 分块倒放{settings.audio ? "和频谱翻转" : ""}，解密时一并还原。
         </Note>
+      )}
+      {/* A video without parameters may still be someone's scrambled upload: restoring it by hand
+          is the rare case, so it sits below everything that encrypts. */}
+      {manual !== null && (
+        <Switch
+          title="手动解密"
+          description="载入的是别人打乱方块的视频、但没有片头二维码也读不到参数：打开后照发布者给的参数填，再点「解密还原」"
+          checked={manual}
+          onChange={onManual}
+        />
       )}
       <ResetRow>
         <Button variant="ghost" size="small" onClick={onReset}>
