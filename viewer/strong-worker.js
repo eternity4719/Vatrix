@@ -133,19 +133,36 @@ async function openSource(source, signal) {
       }
       return joined.buffer;
     };
-    // Top-level boxes one header at a time, up to the moov (up front after +faststart).
-    for (let at = 0; ;) {
+    // Top-level boxes, one header at a time to the end: the moov (up front after +faststart,
+    // or last), and the moofs of a fragmented file (what a download from Bilibili often is).
+    let moov = null;
+    const moofs = [];
+    let at = 0;
+    for (;;) {
       const head = await get(at, at + 16, signal);
-      if (head.byteLength < 8) throw new Error('视频文件里找不到 moov');
+      if (head.byteLength < 8) break; // the end of the file
       const { type, size } = boxHeader(head);
-      if (type === 'moov') {
-        const moov = await get(at, at + size, signal);
-        const track = parseInit(moov);
-        return { track, fragments: parseProgressive(moov, track), load: (f, s) => get(f.start, f.end, s) };
-      }
-      if (size < 8) throw new Error('视频文件里找不到 moov');
+      if (size < 8) break; // a box running to the end (size 0), or not MP4 at all
+      if (type === 'moov') moov = await get(at, at + size, signal);
+      if (type === 'moof') moofs.push(at);
       at += size;
     }
+    if (!moov) {
+      throw new Error('不是 MP4 封装（FLV、MKV 等），桌面程序直接放不了：先转成 MP4，例如 ffmpeg -i 输入文件 -c copy 输出.mp4');
+    }
+    const track = parseInit(moov);
+    const load = (f, s) => get(f.start, f.end, s);
+    // Fragmented: each moof up to the next, its time from the moof's own tfdt.
+    const fragments = moofs.length ? [] : parseProgressive(moov, track);
+    for (let i = 0; i < moofs.length; i++) {
+      const start = moofs[i];
+      const end = i + 1 < moofs.length ? moofs[i + 1] : at;
+      const head = boxHeader(await get(start, start + 16, signal));
+      const samples = parseFragments(await get(start, start + head.size, signal), track);
+      if (samples.length) fragments.push({ start, end, time: samples[0].dts / track.timescale });
+    }
+    if (!fragments.length) throw new Error('视频里没有画面数据');
+    return { track, fragments, load };
   }
   // DASH: an init range, a sidx range, then one range per fragment. Mirrors are tried in turn.
   const get = async (range, signal) => {
