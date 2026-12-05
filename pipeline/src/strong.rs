@@ -302,6 +302,9 @@ use crate::{intro, preview};
 
 /// Size of the source pictures in the live preview (the carrier's aspect).
 const PREVIEW_SIZE: (usize, usize) = (480, 270);
+/// Source pictures a second for the live preview: about one per preview message,
+/// so the second decode does not hold up the carrier loop.
+const PREVIEW_FPS: usize = 10;
 
 /// The source as the hidden video has it: letterboxed into `width`×`height`;
 /// with `paced`, resampled to [`FPS`] from the source's time 0.
@@ -520,17 +523,28 @@ pub fn encode(
     control: &JobControl,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<StrongResult, String> {
-    encode_with_preview(tools, params, control, progress, &mut |_| {})
+    run(tools, params, control, progress, None)
 }
 
 /// [`encode`], also handing `on_preview` a [`preview::pair`] of the source
 /// picture and the carrier frame being written, about every [`PREVIEW_INTERVAL`].
+/// The source pictures come from a second, small decode of the input.
 pub fn encode_with_preview(
     tools: &Tools,
     params: &StrongParams,
     control: &JobControl,
     progress: &mut dyn FnMut(Progress),
     on_preview: &mut dyn FnMut(Vec<u8>),
+) -> Result<StrongResult, String> {
+    run(tools, params, control, progress, Some(on_preview))
+}
+
+fn run(
+    tools: &Tools,
+    params: &StrongParams,
+    control: &JobControl,
+    progress: &mut dyn FnMut(Progress),
+    mut on_preview: Option<&mut dyn FnMut(Vec<u8>)>,
 ) -> Result<StrongResult, String> {
     if params.seed.is_empty() {
         return Err("高强度加密需要 seed".into());
@@ -641,19 +655,42 @@ pub fn encode_with_preview(
             break;
         }
     }
-    // The source once more, small and frame for frame with the carriers, for the live preview.
-    // Only a picture to look at: if it fails, the preview just keeps its last one.
+    // The source once more, small and ten pictures a second, for the live preview; only when
+    // someone shows it. Only a picture to look at: if it fails, the preview keeps its last one.
     let small = Yuv420Layout::packed(PREVIEW_SIZE.0, PREVIEW_SIZE.1).map_err(|e| e.to_string())?;
-    let mut source = command(tools.ffmpeg())
-        .args(["-v", "error", "-nostats", "-i", &params.input, "-an"])
-        .args(["-vf", &hidden_filter(PREVIEW_SIZE.0, PREVIEW_SIZE.1, true), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
+    let (pw, ph) = PREVIEW_SIZE;
+    let preview_filter = format!(
+        "fps={PREVIEW_FPS}:start_time=0,scale={pw}:{ph}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad={pw}:{ph}:(ow-iw)/2:(oh-ih)/2,format=yuv420p"
+    );
+    let mut source = on_preview
+        .is_some()
+        .then(|| {
+            command(tools.ffmpeg())
+                .args(["-v", "error", "-nostats", "-i", &params.input, "-an", "-vf", &preview_filter])
+                .args(["-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()
+        })
+        .flatten()
         .map(Helper);
-    let mut source_out = source.as_mut().and_then(|helper| helper.0.stdout.take());
+    // Read on a thread a few pictures ahead, so the carrier loop never waits for the decode.
+    let (pictures, ready) = std::sync::mpsc::sync_channel::<Vec<u8>>(8);
+    if let Some(mut out) = source.as_mut().and_then(|helper| helper.0.stdout.take()) {
+        let size = small.buffer_len();
+        std::thread::spawn(move || {
+            loop {
+                let mut next = vec![0u8; size];
+                if out.read_exact(&mut next).is_err() || pictures.send(next).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let step = FPS as usize / PREVIEW_FPS;
+    let mut taken = 0;
     let mut picture = vec![128u8; small.buffer_len()];
     let mut last_preview: Option<Instant> = None;
     let mut frame = vec![0u8; WIDTH * HEIGHT * 3 / 2];
@@ -669,17 +706,23 @@ pub fn encode_with_preview(
         if stdin.write_all(&frame).is_err() {
             break; // the encoder died; its log says why
         }
-        // Carrier i holds the data due at hidden frame i (or a little later).
-        if i < frames && source_out.as_mut().is_some_and(|out| out.read_exact(&mut picture).is_err()) {
-            source_out = None;
+        // Carrier i holds the data due at hidden frame i (or a little later); the small decode
+        // gives one picture every `step` frames. Not decoded that far yet: keep the last one.
+        while i < frames && taken <= i / step {
+            let Ok(next) = ready.try_recv() else { break };
+            picture = next;
+            taken += 1;
         }
-        if last_preview.is_none_or(|at| at.elapsed() >= PREVIEW_INTERVAL) {
+        if let Some(send) = on_preview.as_mut()
+            && last_preview.is_none_or(|at| at.elapsed() >= PREVIEW_INTERVAL)
+        {
             last_preview = Some(Instant::now());
-            on_preview(preview::pair((small, &picture), (layout, &frame))?);
+            send(preview::pair((small, &picture), (layout, &frame))?);
         }
         progress(Progress { done: (intro_frames + i + 1) as u64, total });
     }
-    drop(source_out);
+    // The reading thread ends once its channel or the killed decoder's pipe closes.
+    drop(ready);
     drop(source);
     drop(stdin);
     if !wait(&mut encoder) {
