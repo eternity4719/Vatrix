@@ -20,7 +20,7 @@ use vatrix_core::{
 use crate::{intro, preview};
 
 /// How often a running job hands the UI a preview of its current frames.
-const PREVIEW_INTERVAL: Duration = Duration::from_millis(100);
+pub(crate) const PREVIEW_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Tag written into scrambled files so restore can prefill the geometry.
 /// The seed is deliberately not included.

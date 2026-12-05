@@ -208,11 +208,25 @@ export function runJob(
   return invoke<JobResult>("run_job", { params, onProgress: progress, onPreview: preview });
 }
 
-/** Runs one high-strength encryption; pausing and cancelling work as for `runJob`. */
-export function runStrongJob(params: StrongJobParams, onProgress: (progress: Progress) => void): Promise<StrongJobResult> {
+/**
+ * Runs one high-strength encryption; pausing and cancelling work as for `runJob`.
+ * `onPreview` gets the source picture and the carrier frame being written.
+ */
+export function runStrongJob(
+  params: StrongJobParams,
+  onProgress: (progress: Progress) => void,
+  onPreview: (pair: FramePair) => void = () => {},
+): Promise<StrongJobResult> {
   const progress = new Channel<Progress>();
   progress.onmessage = onProgress;
-  return invoke<StrongJobResult>("run_strong_job", { params, onProgress: progress });
+  const preview = new Channel<ArrayBuffer>();
+  preview.onmessage = (buffer) => onPreview(parseFramePair(buffer));
+  return invoke<StrongJobResult>("run_strong_job", { params, onProgress: progress, onPreview: preview });
+}
+
+/** The frame at `seconds` as a high-strength upload carries it, and the carrier frame it becomes. */
+export async function strongPreview(input: string, seconds: number): Promise<FramePair> {
+  return parseFramePair(await invoke<ArrayBuffer>("strong_preview", { input, seconds }));
 }
 
 /** Pauses or resumes the running job between frames; false when none is running. */

@@ -287,17 +287,62 @@ pub fn carrier_slice(stream: &[u8], starts: &[usize], i: usize) -> (Vec<u8>, u32
 
 // ------------------------------------------------------------ the job
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Child, Stdio};
+use std::time::Instant;
 
 use vatrix_core::{StrongHeader, Yuv420Layout};
 
 use crate::ffmpeg::{
-    JobControl, Mode, Progress, TempFile, Tools, audio_pass, beside, command, drain_stderr, kill, probe, unused_path,
-    wait,
+    JobControl, Mode, PREVIEW_INTERVAL, Progress, TempFile, Tools, audio_pass, beside, command, drain_stderr, kill, probe,
+    unused_path, wait,
 };
-use crate::intro;
+use crate::{intro, preview};
+
+/// Size of the source pictures in the live preview (the carrier's aspect).
+const PREVIEW_SIZE: (usize, usize) = (480, 270);
+
+/// The source as the hidden video has it: letterboxed into `width`×`height`;
+/// with `paced`, resampled to [`FPS`] from the source's time 0.
+fn hidden_filter(width: usize, height: usize, paced: bool) -> String {
+    let fit = format!(
+        "scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+    );
+    if paced { format!("{fit},fps={FPS}:start_time=0,format=yuv420p") } else { format!("{fit},format=yuv420p") }
+}
+
+/// One frame of `input` as the hidden video will have it, and a carrier frame
+/// sealed from that very picture with a throwaway key, as a [`preview::pair`]:
+/// what a high-strength upload looks like, before anything is encoded.
+pub fn preview(tools: &Tools, input: &str, seconds: f64) -> Result<Vec<u8>, String> {
+    let layout = Yuv420Layout::packed(WIDTH, HEIGHT).map_err(|e| e.to_string())?;
+    let output = command(tools.ffmpeg())
+        .args(["-v", "error", "-ss", &format!("{seconds:.3}"), "-i", input, "-frames:v", "1"])
+        .args(["-vf", &hidden_filter(WIDTH, HEIGHT, false), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("无法启动 ffmpeg: {e}"))?;
+    if !output.status.success() || output.stdout.len() != layout.buffer_len() {
+        return Err(format!("预览截图失败: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| format!("取不到系统随机数: {e}"))?;
+    let key = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
+    let mut carrier = vec![0u8; layout.buffer_len()];
+    paint_carrier(&seal_carrier(&key, 0, 0, &output.stdout[..PAYLOAD_BYTES]), &mut carrier);
+    preview::pair((layout, &output.stdout), (layout, &carrier))
+}
+
+/// Kills a helper process when dropped, however the job ends.
+struct Helper(Child);
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 /// Carrier and hidden video both run at 30 fps: the player maps the
 /// playhead to frame indices with this one rate.
@@ -475,6 +520,18 @@ pub fn encode(
     control: &JobControl,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<StrongResult, String> {
+    encode_with_preview(tools, params, control, progress, &mut |_| {})
+}
+
+/// [`encode`], also handing `on_preview` a [`preview::pair`] of the source
+/// picture and the carrier frame being written, about every [`PREVIEW_INTERVAL`].
+pub fn encode_with_preview(
+    tools: &Tools,
+    params: &StrongParams,
+    control: &JobControl,
+    progress: &mut dyn FnMut(Progress),
+    on_preview: &mut dyn FnMut(Vec<u8>),
+) -> Result<StrongResult, String> {
     if params.seed.is_empty() {
         return Err("高强度加密需要 seed".into());
     }
@@ -497,9 +554,7 @@ pub fn encode(
     // fps with start_time=0 and the sound's first_pts=0 below: both start at
     // the source's time 0, so a stream that starts late or has gaps stays in
     // sync, as in the normal mode.
-    let filter = format!(
-        "scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease:flags=lanczos,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,fps={FPS}:start_time=0,format=yuv420p"
-    );
+    let filter = hidden_filter(WIDTH, HEIGHT, true);
     let (b, maxrate, keyint) = (format!("{rate}k"), format!("{}k", rate * 11 / 10), FPS.to_string());
     run_ffmpeg(tools, &[
         "-i", &params.input, "-an", "-vf", &filter,
@@ -586,6 +641,21 @@ pub fn encode(
             break;
         }
     }
+    // The source once more, small and frame for frame with the carriers, for the live preview.
+    // Only a picture to look at: if it fails, the preview just keeps its last one.
+    let small = Yuv420Layout::packed(PREVIEW_SIZE.0, PREVIEW_SIZE.1).map_err(|e| e.to_string())?;
+    let mut source = command(tools.ffmpeg())
+        .args(["-v", "error", "-nostats", "-i", &params.input, "-an"])
+        .args(["-vf", &hidden_filter(PREVIEW_SIZE.0, PREVIEW_SIZE.1, true), "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+        .map(Helper);
+    let mut source_out = source.as_mut().and_then(|helper| helper.0.stdout.take());
+    let mut picture = vec![128u8; small.buffer_len()];
+    let mut last_preview: Option<Instant> = None;
     let mut frame = vec![0u8; WIDTH * HEIGHT * 3 / 2];
     for i in 0..carriers {
         if let Err(error) = control.checkpoint() {
@@ -599,8 +669,18 @@ pub fn encode(
         if stdin.write_all(&frame).is_err() {
             break; // the encoder died; its log says why
         }
+        // Carrier i holds the data due at hidden frame i (or a little later).
+        if i < frames && source_out.as_mut().is_some_and(|out| out.read_exact(&mut picture).is_err()) {
+            source_out = None;
+        }
+        if last_preview.is_none_or(|at| at.elapsed() >= PREVIEW_INTERVAL) {
+            last_preview = Some(Instant::now());
+            on_preview(preview::pair((small, &picture), (layout, &frame))?);
+        }
         progress(Progress { done: (intro_frames + i + 1) as u64, total });
     }
+    drop(source_out);
+    drop(source);
     drop(stdin);
     if !wait(&mut encoder) {
         return Err(format!("编码载体失败: {}", errors.join().unwrap_or_default().trim()));

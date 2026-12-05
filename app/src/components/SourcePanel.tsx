@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { styled } from "@linaria/react";
 
-import { type FramePair, type Mode, type PreviewParams, type VideoInfo, scramblePreview, snapshotUrl } from "../ipc";
+import { type FramePair, type Mode, type PreviewParams, type VideoInfo, scramblePreview, snapshotUrl, strongPreview } from "../ipc";
 import { type PlayParams, Player } from "./Player";
 import { Badge, Button, Card, Note } from "./ui";
 
@@ -304,6 +304,8 @@ interface Props {
   playRequest: number;
   /** For a file still to scramble: the plan to preview on the current frame. Null otherwise. */
   previewPlan: Omit<PreviewParams, "input" | "seconds"> | null;
+  /** For a file still to encrypt with high strength: preview its carrier frame instead. */
+  previewStrong: boolean;
 }
 
 /** The frame preview: the stage and its timeline. */
@@ -444,6 +446,15 @@ function useScramblePreview(params: PreviewParams | null): { result: FramePair |
   );
 }
 
+/** The frame at the preview time and the carrier frame a high-strength upload makes of it. */
+function useStrongPreview(request: { input: string; seconds: number } | null): { result: FramePair | null; error: string | null } {
+  return useNewest(
+    request ? { ...request, source: request.input } : null,
+    request ? `${request.input}@${request.seconds}` : "",
+    ({ input, seconds }) => strongPreview(input, seconds),
+  );
+}
+
 /** Stack the pair when that shows the frames larger, else put them side by side. */
 function useLayout(aspect: number) {
   const ref = useRef<HTMLDivElement>(null);
@@ -476,7 +487,7 @@ function LiveCanvas({ image }: { image: ImageData }) {
 }
 
 /** The video being worked on: a drop target while empty, then its details and live or scrubbable frames. */
-export function SourcePanel({ file, info, error, job, outputOffset, playParams, onFile, playRequest, previewPlan }: Props) {
+export function SourcePanel({ file, info, error, job, outputOffset, playParams, onFile, playRequest, previewPlan, previewStrong }: Props) {
   const [dragging, setDragging] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [view, setView] = useState<"frames" | "play">("frames");
@@ -493,8 +504,10 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
   const inputUrl = useSnapshot(file && info ? file : null, seconds);
   const outputUrl = useSnapshot(!job.running ? job.output : null, Math.max(0, seconds + outputOffset));
   // Before the first job: the frame scrambled as the panel stands, so tile and margin can be judged by eye.
-  const previewing = Boolean(previewPlan && info) && !job.running && !job.output;
-  const preview = useScramblePreview(previewing && file && previewPlan ? { input: file, seconds, ...previewPlan } : null);
+  const previewing = Boolean((previewPlan || previewStrong) && info) && !job.running && !job.output;
+  const tilePreview = useScramblePreview(previewing && file && previewPlan ? { input: file, seconds, ...previewPlan } : null);
+  const carrierPreview = useStrongPreview(previewing && file && previewStrong ? { input: file, seconds } : null);
+  const preview = previewStrong ? carrierPreview : tilePreview;
   const { ref: stageRef, layout } = useLayout(info ? info.width / info.height : 16 / 9);
 
   // Read by the drop listener, which is registered once: a file dropped

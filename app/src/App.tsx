@@ -226,6 +226,7 @@ function App() {
             audioInStream: plan.strongAudio,
           },
           onProgress,
+          setLive,
         )
         : runJob(
         {
@@ -379,11 +380,12 @@ function App() {
               onFile={onFile}
               playRequest={playRequest}
               previewPlan={
-                // A high-strength upload has no tiles to preview.
+                // A high-strength upload has no tiles to preview; it shows its carrier instead.
                 info && !info.hint && !info.strong && !manual && !plan.strong
                   ? { width: plan.width, height: plan.height, tile: plan.tile, margin: plan.margin, seed: plan.seed, invert: plan.invert }
                   : null
               }
+              previewStrong={Boolean(info && !info.hint && !info.strong && !manual && plan.strong)}
             />
           </SourceColumn>
           <SettingsColumn>

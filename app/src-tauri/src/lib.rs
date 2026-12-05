@@ -169,21 +169,41 @@ async fn run_job(
     .map_err(|e| e.to_string())?
 }
 
-/// High-strength encryption of one file; like `run_job`, without the live previews.
+/// High-strength encryption of one file; like `run_job`, the live previews
+/// pair the source picture with the carrier frame being written.
 #[tauri::command]
 async fn run_strong_job(
     active: State<'_, ActiveJob>,
     params: StrongParams,
     on_progress: Channel<Progress>,
+    on_preview: Channel<InvokeResponseBody>,
 ) -> Result<StrongResult, String> {
     let (control, _slot) = active.claim()?;
     tauri::async_runtime::spawn_blocking(move || {
-        strong::encode(&Tools::locate()?, &params, &control, &mut |progress| {
-            let _ = on_progress.send(progress);
-        })
+        strong::encode_with_preview(
+            &Tools::locate()?,
+            &params,
+            &control,
+            &mut |progress| {
+                let _ = on_progress.send(progress);
+            },
+            &mut |pictures| {
+                let _ = on_preview.send(InvokeResponseBody::Raw(pictures));
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// One frame of a source as a high-strength upload would carry it, and the
+/// carrier frame it becomes; raw bytes in the job preview's format.
+#[tauri::command]
+async fn strong_preview(input: String, seconds: f64) -> Result<Response, String> {
+    let pair = tauri::async_runtime::spawn_blocking(move || strong::preview(&Tools::locate()?, &input, seconds))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(Response::new(pair))
 }
 
 /// Pauses or resumes the running job between frames. False when no job runs.
@@ -236,6 +256,7 @@ pub fn run() {
             set_job_paused,
             cancel_job,
             scramble_preview,
+            strong_preview,
             allow_playback,
             hardware_encoder
         ])
