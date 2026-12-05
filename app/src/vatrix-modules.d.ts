@@ -20,6 +20,9 @@ declare module "@vatrix/viewer" {
 
   export function createRestorer(gl: WebGL2RenderingContext, params: RestorerParams): Restorer;
 
+  /** Draws whole frames (the high-strength mode's hidden video) onto the canvas. */
+  export const createFrameBlitter: (gl: WebGL2RenderingContext) => unknown;
+
   /** Factory the audio worklet is built from. */
   export const createMirrorStream: (...args: never[]) => unknown;
   /** Samples the real-time spectrum mirror lags by; encoders shift the track early by as much. */
@@ -45,6 +48,42 @@ declare module "@vatrix/audio" {
     createMirrorStream: unknown;
     size?: number;
   }): AudioHandle;
+}
+
+declare module "@vatrix/strong" {
+  import type { Restorer } from "@vatrix/viewer";
+
+  /** What the worker reads the carrier from; `mp4` is a plain MP4 read by range. */
+  export interface StrongSource {
+    kind: "mp4";
+    url: string;
+  }
+
+  /**
+   * Plays a high-strength upload: a worker decodes and decrypts the carrier,
+   * `draw` shows the hidden frame due at the video's time, the hidden sound
+   * (if any) plays in step with the video. `report` gets status lines.
+   */
+  export function createStrongRestorer(
+    gl: WebGL2RenderingContext,
+    options: {
+      video: HTMLVideoElement;
+      meta: {
+        width: number;
+        height: number;
+        intro: number;
+        salt: string;
+        codec: string;
+        fps: number;
+        audio: boolean;
+      };
+      seed: string;
+      locate: () => Promise<{ label: string; source: StrongSource }>;
+      createWorker: () => Worker;
+      createFrameBlitter: unknown;
+      report: (text: string, bad?: boolean) => void;
+    },
+  ): Restorer;
 }
 
 declare module "@vatrix/settings" {

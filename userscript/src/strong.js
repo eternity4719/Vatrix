@@ -174,7 +174,7 @@ export async function locateStrongStream(href) {
   if (!stream) throw new Error('拿不到 1080P 画质：高强度加密的画面要登录 B 站才能看');
   const base = stream.segment_base ?? {};
   return {
-    quality: stream.id,
+    label: { 112: '1080P 高码率', 80: '1080P' }[stream.id] ?? `画质 ${stream.id}`,
     source: {
       kind: 'dash',
       urls: [stream.baseUrl ?? stream.base_url, ...(stream.backupUrl ?? stream.backup_url ?? [])].filter(Boolean),
@@ -187,13 +187,16 @@ export async function locateStrongStream(href) {
 }
 
 /**
- * Restorer for main.js: `draw(video)` draws the hidden frame due at the
- * video's current time (or the last one, while the next is not decoded yet).
+ * Restorer for main.js and the desktop player: `draw(video)` draws the hidden
+ * frame due at the video's current time (or the last one, while the next is
+ * not decoded yet). `locate(href)` resolves to { label, source } for the
+ * worker; the worker comes from `workerSource` (the userscript's bundled
+ * text) or `createWorker()` (the desktop app's module worker).
  */
-export function createStrongRestorer(gl, { video, meta, seed, locate, workerSource, createFrameBlitter, report }) {
+export function createStrongRestorer(gl, { video, meta, seed, locate, workerSource = null, createWorker = null, createFrameBlitter, report }) {
   const blitter = createFrameBlitter(gl);
-  const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
-  const worker = new Worker(workerUrl);
+  const workerUrl = workerSource ? URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' })) : null;
+  const worker = workerUrl ? new Worker(workerUrl) : createWorker();
   const queue = [];
   let shown = null;
   let consumed = 0;
@@ -275,10 +278,10 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
     worker.postMessage({ type: 'seek', time: video.currentTime, generation });
   }, { signal: listeners.signal });
 
-  report('高强度 · 正在获取 1080P 画面…');
-  locate(location.href).then(({ quality: id, source }) => {
+  report('高强度 · 正在获取画面…');
+  locate(location.href).then(({ label, source }) => {
     if (destroyed) return;
-    quality = { 112: '1080P 高码率', 80: '1080P' }[id] ?? `画质 ${id}`;
+    quality = label;
     worker.postMessage({ type: 'start', source, meta, seed, from: video.currentTime, generation });
   }).catch((error) => { if (!destroyed) report(error.message ?? String(error), true); });
 
@@ -309,7 +312,7 @@ export function createStrongRestorer(gl, { video, meta, seed, locate, workerSour
       sound?.destroy();
       worker.postMessage({ type: 'stop' });
       worker.terminate();
-      URL.revokeObjectURL(workerUrl);
+      if (workerUrl) URL.revokeObjectURL(workerUrl);
       for (const item of queue.splice(0)) item.frame.close();
       shown?.close();
       blitter.destroy();

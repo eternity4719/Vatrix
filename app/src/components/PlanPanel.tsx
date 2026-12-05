@@ -181,6 +181,8 @@ interface Props {
   hasFile: boolean;
   /** The loaded file is scrambled and carries its own geometry and switches, which must not change. */
   locked: boolean;
+  /** The loaded file is a high-strength upload: its intro carries everything but, perhaps, the seed. */
+  strongFile: boolean;
   /** For a scrambled file: whether its intro carried the seed. Null for any other file. */
   seedFromFile: boolean | null;
   /** Seconds of the loaded video, null without one. */
@@ -192,7 +194,7 @@ interface Props {
 }
 
 /** Every setting that decides how a video is scrambled, in one list. */
-export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, duration, manual, onManual, onReset }: Props) {
+export function PlanPanel({ settings, onChange, hasFile, locked, strongFile, seedFromFile, duration, manual, onManual, onReset }: Props) {
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   // undefined while detecting, null when no hardware encoder initialises.
@@ -238,6 +240,24 @@ export function PlanPanel({ settings, onChange, hasFile, locked, seedFromFile, d
       cancelled = true;
     };
   }, [width, height, tile, margin]);
+
+  if (strongFile) {
+    return (
+      <Card>
+        <CardTitle>编码参数</CardTitle>
+        <Note data-tone="muted">高强度加密的视频：其余参数都在片头二维码里，播放只需要 seed。</Note>
+        <Field>
+          <Label>seed</Label>
+          <Input type="text" spellCheck={false} value={settings.seed} onChange={(e) => set({ seed: e.currentTarget.value })} />
+          {seedFromFile ? (
+            <Note data-tone="muted">seed 已从这个视频的片头二维码读出。</Note>
+          ) : (
+            <Note>这个视频的片头里没有 seed，现在填的是你自己的；不是你加密的视频，请改成发布者给的 seed。</Note>
+          )}
+        </Field>
+      </Card>
+    );
+  }
 
   return (
     <Card>

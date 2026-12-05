@@ -16,6 +16,8 @@ export default defineConfig(() => ({
     alias: {
       "@vatrix/viewer": repo("viewer/vatrix.js"),
       "@vatrix/audio": repo("userscript/src/audio.js"),
+      // High-strength playback: the script's restorer, fed from the local file.
+      "@vatrix/strong": repo("userscript/src/strong.js"),
       // The share text is written in the format the script's description import reads.
       "@vatrix/settings": repo("userscript/src/settings.js"),
     },

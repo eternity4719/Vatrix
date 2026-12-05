@@ -1,7 +1,8 @@
 import { type CSSProperties, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { styled } from "@linaria/react";
-import { MIRROR_STREAM_LATENCY, type Restorer, createMirrorStream, createRestorer } from "@vatrix/viewer";
+import { MIRROR_STREAM_LATENCY, type Restorer, createFrameBlitter, createMirrorStream, createRestorer } from "@vatrix/viewer";
 import { type AudioHandle, createRealtimeMirror } from "@vatrix/audio";
+import { createStrongRestorer } from "@vatrix/strong";
 
 import { type VideoInfo, playbackUrl } from "../ipc";
 import { Note } from "./ui";
@@ -230,10 +231,17 @@ function Glyph({ icon }: { icon: keyof typeof Icon }) {
   );
 }
 
+/** The carrier frame of a high-strength upload (viewer/strong.js). */
+const STRONG_SIZE = { width: 1920, height: 1080 };
+
+const createStrongWorker = () => new Worker(new URL("../../../viewer/strong-worker.js", import.meta.url), { type: "module" });
+
 /**
  * Plays a video in the app, restored in real time with the same WebGL
  * restorer and audio mirror the browser script uses. The file streams over
  * the asset protocol; the first `introSeconds` (the QR code) show as they are.
+ * A high-strength upload is decoded and decrypted by the script's worker,
+ * reading the file by range, and shown (and heard) in step with the video.
  */
 export function Player({
   path,
@@ -266,8 +274,14 @@ export function Player({
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const error = loadError ?? (restore ? restoreError : null);
   const [audioNote, setAudioNote] = useState<string | null>(null);
-  const introSeconds = (info.hint?.intro_ms ?? 0) / 1000;
-  const { width, height, tile, margin, seed, invert, audioMirror, audioMs } = params;
+  // The high-strength decoder's running status (rate, buffer, damaged frames), or why it stopped.
+  const [strongNote, setStrongNote] = useState<{ text: string; bad: boolean } | null>(null);
+  const strong = info.strong;
+  const introSeconds = strong ? strong.intro : (info.hint?.intro_ms ?? 0) / 1000;
+  const { width, height, tile, margin, seed, invert } = params;
+  // A high-strength upload's own track is silence or mirrored, as its intro says.
+  const audioMirror = strong ? strong.audioMirror : params.audioMirror;
+  const audioMs = strong ? 0 : params.audioMs;
 
   useEffect(() => {
     let alive = true;
@@ -284,7 +298,7 @@ export function Player({
   // The restorer follows the plan; drawing happens per frame below.
   useEffect(() => {
     const element = canvas.current;
-    if (!restore || !element) return;
+    if (!restore || !element || strong) return;
     try {
       const gl = element.getContext("webgl2", { alpha: false, antialias: false, premultipliedAlpha: false });
       if (!gl) throw new Error("WebGL2 不可用");
@@ -301,7 +315,51 @@ export function Player({
       restorer.current = null;
       setRestorerReady(false);
     };
-  }, [restore, width, height, tile, margin, seed, invert]);
+  }, [restore, strong, width, height, tile, margin, seed, invert]);
+
+  // High strength: the decoder reads the same file the video element plays, and follows its clock.
+  useEffect(() => {
+    const element = canvas.current;
+    const playing = video.current;
+    if (!restore || !strong || !element || !playing || !url) return;
+    setStrongNote(null);
+    try {
+      if (!("VideoDecoder" in window)) throw new Error("这个系统的 WebView 不支持 WebCodecs");
+      const gl = element.getContext("webgl2", { alpha: false, antialias: false, premultipliedAlpha: false });
+      if (!gl) throw new Error("WebGL2 不可用");
+      element.width = STRONG_SIZE.width;
+      element.height = STRONG_SIZE.height;
+      restorer.current = createStrongRestorer(gl, {
+        video: playing,
+        meta: { ...STRONG_SIZE, ...strong },
+        seed,
+        locate: async () => ({ label: "本地文件", source: { kind: "mp4", url } }),
+        createWorker: createStrongWorker,
+        createFrameBlitter,
+        report: (text, bad = false) => setStrongNote({ text, bad }),
+      });
+      setRestorerReady(true);
+      setRestoreError(null);
+    } catch (reason) {
+      setRestoreError(`无法播放高强度加密：${reason instanceof Error ? reason.message : reason}`);
+    }
+    // Paused, no frame callbacks come: a seek's frame is decrypted later than the seek, show it when it is.
+    const idle = setInterval(() => {
+      if (!playing.paused || playing.currentTime < strong.intro || !restorer.current) return;
+      try {
+        restorer.current.draw(playing);
+      } catch {
+        // The frame loop reports drawing errors.
+      }
+    }, 150);
+    return () => {
+      clearInterval(idle);
+      restorer.current?.destroy();
+      restorer.current = null;
+      setRestorerReady(false);
+      setStrongNote(null);
+    };
+  }, [restore, strong, url, seed]);
 
   // Every decoded frame: restore it (past the intro), and keep the controls in step.
   useEffect(() => {
@@ -385,7 +443,7 @@ export function Player({
   };
 
   const showing = restore && !inIntro && restorerReady ? "restored" : "raw";
-  const label = !restore ? "原始画面" : inIntro ? "片头二维码" : "实时还原";
+  const label = !restore ? "原始画面" : inIntro ? "片头二维码" : strong ? "高强度解密" : "实时还原";
 
   return (
     <Shell tabIndex={0} onKeyDown={onKey}>
@@ -471,6 +529,7 @@ export function Player({
           <Glyph icon="fullscreen" />
         </button>
       </Controls>
+      {restore && strongNote && <Note data-tone={strongNote.bad ? "error" : "muted"}>{strongNote.text}</Note>}
       {audioNote && <Note data-tone="muted">{audioNote}</Note>}
     </Shell>
   );

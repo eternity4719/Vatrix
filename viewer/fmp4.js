@@ -1,6 +1,7 @@
-// Minimal fragmented-MP4 demuxer for one H.264 video track: enough for
-// Bilibili's DASH .m4s (init segment, sidx index, then moof+mdat fragments)
-// and ffmpeg's frag_keyframe output. Byte offsets are absolute in the file,
+// Minimal MP4 demuxer for one H.264 video track: enough for Bilibili's DASH
+// .m4s (init segment, sidx index, then moof+mdat fragments), ffmpeg's
+// frag_keyframe output, and a plain MP4 with its moov up front (the desktop
+// app's own output, played from disk). Byte offsets are absolute in the file,
 // so fragments can be fetched by range one at a time.
 
 function boxes(view, start, end, shift = 0) {
@@ -27,14 +28,19 @@ const child = (view, box, type) => boxes(view, box.body, box.end).find((b) => b.
 const path = (view, box, ...types) => types.reduce((b, t) => (b ? child(view, b, t) : undefined), box);
 const fourcc = (view, at) => String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3));
 
-/** The video track from an init segment (or a whole file): codec, avcC, timescale, sample defaults. */
-export function parseInit(buffer) {
-  const view = new DataView(buffer);
+function videoTrak(view, buffer) {
   const moov = boxes(view, 0, buffer.byteLength).find((b) => b.type === 'moov');
   if (!moov) throw new Error('没有 moov，不是 MP4');
   const trak = boxes(view, moov.body, moov.end).filter((b) => b.type === 'trak')
     .find((t) => { const hdlr = path(view, t, 'mdia', 'hdlr'); return hdlr && fourcc(view, hdlr.body + 8) === 'vide'; });
   if (!trak) throw new Error('没有视频轨');
+  return { moov, trak };
+}
+
+/** The video track from an init segment (or a whole file): codec, avcC, timescale, sample defaults. */
+export function parseInit(buffer) {
+  const view = new DataView(buffer);
+  const { moov, trak } = videoTrak(view, buffer);
   const mdhd = path(view, trak, 'mdia', 'mdhd');
   const timescale = view.getUint32(mdhd.body + (view.getUint8(mdhd.body) === 1 ? 20 : 12));
   const tkhd = path(view, trak, 'tkhd');
@@ -133,6 +139,104 @@ export function parseFragments(buffer, track) {
     }
   }
   return samples;
+}
+
+/** A box's type and size from its first 16 bytes (size 0 = up to the end of the file). */
+export function boxHeader(buffer) {
+  const view = new DataView(buffer);
+  const type = fourcc(view, 4);
+  const size = view.getUint32(0);
+  return { type, size: size === 1 ? Number(view.getBigUint64(8)) : size };
+}
+
+/**
+ * The video samples of a plain (non-fragmented) MP4, from its moov box alone,
+ * grouped by keyframe: [{ start, end, time, samples }] like the fragments of a
+ * fragmented file, sample offsets relative to `start`. Times are presentation
+ * times: the edit list's start (B-frame delay) is taken off, as a player does.
+ */
+export function parseProgressive(moovBuffer, track) {
+  const view = new DataView(moovBuffer);
+  const { trak } = videoTrak(view, moovBuffer);
+  const stbl = path(view, trak, 'mdia', 'minf', 'stbl');
+  const box = (type) => child(view, stbl, type);
+
+  const stsz = box('stsz');
+  const fixedSize = view.getUint32(stsz.body + 4);
+  const count = view.getUint32(stsz.body + 8);
+  const sizeOf = (i) => fixedSize || view.getUint32(stsz.body + 12 + 4 * i);
+
+  const co64 = box('co64');
+  const stco = co64 ?? box('stco');
+  const chunks = view.getUint32(stco.body + 4);
+  const chunkOffset = (c) => (co64 ? Number(view.getBigUint64(stco.body + 8 + 8 * c)) : view.getUint32(stco.body + 8 + 4 * c));
+
+  // Samples per chunk, run-length coded by first chunk (1-based).
+  const stsc = box('stsc');
+  const runs = [];
+  for (let i = 0, n = view.getUint32(stsc.body + 4); i < n; i++) {
+    runs.push({ first: view.getUint32(stsc.body + 8 + 12 * i) - 1, perChunk: view.getUint32(stsc.body + 12 + 12 * i) });
+  }
+
+  const durations = [];
+  const stts = box('stts');
+  for (let i = 0, n = view.getUint32(stts.body + 4); i < n; i++) {
+    const repeat = view.getUint32(stts.body + 8 + 8 * i);
+    const delta = view.getUint32(stts.body + 12 + 8 * i);
+    for (let k = 0; k < repeat; k++) durations.push(delta);
+  }
+  const offsets = new Int32Array(count);
+  const ctts = box('ctts');
+  if (ctts) {
+    const signed = view.getUint8(ctts.body) === 1;
+    for (let i = 0, s = 0, n = view.getUint32(ctts.body + 4); i < n; i++) {
+      const repeat = view.getUint32(ctts.body + 8 + 8 * i);
+      const value = signed ? view.getInt32(ctts.body + 12 + 8 * i) : view.getUint32(ctts.body + 12 + 8 * i);
+      for (let k = 0; k < repeat && s < count; k++) offsets[s++] = value;
+    }
+  }
+  const stss = box('stss');
+  const keys = stss ? new Set() : null;
+  if (stss) for (let i = 0, n = view.getUint32(stss.body + 4); i < n; i++) keys.add(view.getUint32(stss.body + 8 + 4 * i) - 1);
+
+  // The first edit that is not empty says which media time plays at 0.
+  let shift = 0;
+  const elst = path(view, trak, 'edts', 'elst');
+  if (elst) {
+    const wide = view.getUint8(elst.body) === 1;
+    for (let i = 0, n = view.getUint32(elst.body + 4); i < n; i++) {
+      const at = elst.body + 8 + i * (wide ? 20 : 12) + (wide ? 8 : 4);
+      const mediaTime = wide ? Number(view.getBigInt64(at)) : view.getInt32(at);
+      if (mediaTime >= 0) { shift = mediaTime; break; }
+    }
+  }
+
+  const samples = [];
+  let sample = 0, dts = 0;
+  for (let c = 0, run = 0; c < chunks && sample < count; c++) {
+    while (run + 1 < runs.length && runs[run + 1].first <= c) run++;
+    let offset = chunkOffset(c);
+    for (let k = 0; k < runs[run].perChunk && sample < count; k++, sample++) {
+      const size = sizeOf(sample);
+      const duration = durations[sample] ?? durations[durations.length - 1] ?? 0;
+      samples.push({ offset, size, dts: dts - shift, cts: dts + offsets[sample] - shift, duration, key: keys ? keys.has(sample) : true });
+      offset += size;
+      dts += duration;
+    }
+  }
+
+  const fragments = [];
+  for (const s of samples) {
+    if (s.key || !fragments.length) fragments.push({ start: s.offset, end: s.offset + s.size, time: s.dts / track.timescale, samples: [] });
+    const f = fragments[fragments.length - 1];
+    f.start = Math.min(f.start, s.offset);
+    f.end = Math.max(f.end, s.offset + s.size);
+    f.samples.push(s);
+  }
+  for (const f of fragments) {
+    f.samples = f.samples.map((s) => ({ ...s, offset: s.offset - f.start }));
+  }
+  return fragments;
 }
 
 /** Fragment byte ranges of a whole file without sidx: each moof up to the next one. */

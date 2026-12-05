@@ -53,8 +53,24 @@ export interface VideoInfo {
   has_audio: boolean;
   audio_channels: number;
   hint: PlanHint | null;
-  /** A high-strength upload (version-2 intro): only the browser script plays it. */
-  strong: boolean;
+  /** A high-strength upload (version-2 intro): what playing it needs besides, perhaps, the seed. */
+  strong: StrongHint | null;
+}
+
+/** The version-2 intro of a high-strength upload (pipeline::ffmpeg::StrongHint). */
+export interface StrongHint {
+  /** Hex. */
+  salt: string;
+  /** avc1.PPCCLL */
+  codec: string;
+  fps: number;
+  /** The sound is in the encrypted stream; the file's own track is silence. */
+  audio: boolean;
+  /** The file's own track is the mirrored sound. */
+  audioMirror: boolean;
+  seed: string | null;
+  /** Seconds of QR intro before the carrier. */
+  intro: number;
 }
 
 /** High-strength encryption of one file (pipeline::strong::StrongParams). */

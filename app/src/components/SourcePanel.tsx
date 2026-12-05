@@ -557,7 +557,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
   }
 
   const name = file.split(/[\\/]/).pop() ?? file;
-  const scrambledInput = job.mode ? job.mode === "restore" : Boolean(info?.hint);
+  const scrambledInput = job.mode ? job.mode === "restore" : Boolean(info?.hint || info?.strong);
   const labels = scrambledInput ? ["加密画面", "还原后"] : ["原画面", "加密后"];
   const paired = job.running || Boolean(job.output) || previewing;
   const placeholder = error ? "无法读取这个文件" : "正在读取…";
@@ -579,7 +579,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
             画面预览
           </button>
           <button type="button" aria-pressed={playing} onClick={() => setView("play")} disabled={job.running || !info}>
-            {info?.hint ? "还原播放" : "播放"}
+            {info?.hint || info?.strong ? "还原播放" : "播放"}
           </button>
         </ViewSwitch>
         <Button variant="ghost" size="small" onClick={pick} disabled={job.running}>
@@ -590,6 +590,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
       {info && (
         <Badges>
           {info.hint && <Badge data-tone="accent">{info.hint.intro_ms > 0 ? "加密文件 · 已读取片头二维码" : "加密文件"}</Badge>}
+          {info.strong && <Badge data-tone="violet">高强度加密 · 已读取片头二维码</Badge>}
           <Badge>
             {info.width} × {info.height}
           </Badge>
@@ -603,7 +604,7 @@ export function SourcePanel({ file, info, error, job, outputOffset, playParams, 
       {skipped > 0 && <Note data-tone="muted">一次只处理一个视频，已载入第一个，另外 {skipped} 个没有载入。</Note>}
 
       {playing && file && info && (
-        <Player key={file} path={file} info={info} params={playParams} restoreByDefault={Boolean(info.hint)} />
+        <Player key={file} path={file} info={info} params={playParams} restoreByDefault={Boolean(info.hint || info.strong)} />
       )}
       {/* Hidden, not unmounted, while playing: the stage's ResizeObserver stays attached. */}
       <Pane hidden={playing}>

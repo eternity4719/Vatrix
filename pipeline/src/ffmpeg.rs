@@ -366,8 +366,42 @@ pub struct VideoInfo {
     audio_codecs: Vec<String>,
     color: ColorTags,
     pub hint: Option<PlanHint>,
-    /// A high-strength upload (version-2 intro): only the browser script plays it.
-    pub strong: bool,
+    /// A high-strength upload (version-2 intro): what its player needs.
+    pub strong: Option<StrongHint>,
+}
+
+/// The version-2 intro of a high-strength upload, in the shape the browser
+/// player's meta takes (viewer/strong-worker.js): everything but, perhaps, the seed.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrongHint {
+    /// Hex.
+    pub salt: String,
+    /// `avc1.PPCCLL`.
+    pub codec: String,
+    pub fps: u32,
+    /// The sound is in the encrypted stream.
+    pub audio: bool,
+    /// The upload's own track is the mirrored sound.
+    pub audio_mirror: bool,
+    pub seed: Option<String>,
+    /// Seconds of intro before the carrier frames.
+    pub intro: f64,
+}
+
+impl From<vatrix_core::StrongHeader> for StrongHint {
+    fn from(header: vatrix_core::StrongHeader) -> Self {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        Self {
+            salt: hex(&header.salt),
+            codec: format!("avc1.{}", hex(&header.codec)),
+            fps: u32::from(header.fps),
+            audio: header.audio_in_stream,
+            audio_mirror: header.audio_mirror,
+            seed: header.seed,
+            intro: intro::INTRO_SECONDS,
+        }
+    }
 }
 
 pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
@@ -429,7 +463,7 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
         .and_then(|n| n.parse::<u64>().ok())
         .unwrap_or_else(|| (duration * fps).round() as u64);
     let tagged = text(&json["format"]["tags"]["comment"]).and_then(|c| parse_hint(&c));
-    let mut strong = false;
+    let mut strong = None;
     let hint = match tagged {
         // The tag leaves the seed out on purpose; an intro may still carry it,
         // and a file passed on untouched keeps both.
@@ -442,7 +476,7 @@ pub fn probe(tools: &Tools, path: &str) -> Result<VideoInfo, String> {
         Some(hint) => Some(hint),
         // No tag: the intro frame says, as a tile plan or as a high-strength upload.
         None => intro_frame(tools, path).and_then(|(w, h, luma)| {
-            strong = intro::read_strong_frame(w, h, &luma).is_some();
+            strong = intro::read_strong_frame(w, h, &luma).map(StrongHint::from);
             intro::read_frame(w, h, &luma).map(PlanHint::from)
         }),
     }

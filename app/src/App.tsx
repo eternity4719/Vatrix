@@ -175,7 +175,10 @@ function App() {
       // A scrambled file knows its own geometry; anything else is treated as an original.
       const hint = probed.hint;
       setFileSettings(
-        hint
+        probed.strong
+          ? // Only the seed matters for playing it; like a tile file's, it stays the file's own.
+            { width: probed.width, height: probed.height, seed: probed.strong.seed ?? ownSeed.current }
+          : hint
           ? {
               width: hint.width,
               height: hint.height,
@@ -388,10 +391,11 @@ function App() {
               settings={plan}
               hasFile={Boolean(info)}
               locked={Boolean(info?.hint)}
-              seedFromFile={info?.hint ? Boolean(info.hint.seed) : null}
+              strongFile={Boolean(info?.strong)}
+              seedFromFile={info?.hint ? Boolean(info.hint.seed) : info?.strong ? Boolean(info.strong.seed) : null}
               onReset={resetSettings}
               duration={info?.duration ?? null}
-              manual={info && !info.hint ? manual : null}
+              manual={info && !info.hint && !info.strong ? manual : null}
               onManual={setManualRestore}
               onChange={changePlan}
             />
@@ -401,7 +405,7 @@ function App() {
           outputDir={settings.outputDir}
           onOutputDir={(outputDir) => setSettings((current) => ({ ...current, outputDir }))}
           canRun={Boolean(file && info && !info.strong)}
-          blocked={info?.strong ? "这是高强度加密的视频，只能用浏览器插件在 B 站上看" : null}
+          blocked={info?.strong ? "高强度加密的视频不能导出还原，点上方「还原播放」直接看" : null}
           scrambled={Boolean(info?.hint) || manual}
           share={share}
           onPreview={previewOutput}

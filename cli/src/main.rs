@@ -166,8 +166,12 @@ fn probe(tools: &Tools, file: &str, json: bool) -> Result<(), String> {
             "无音轨".into()
         }
     );
-    if info.strong {
-        println!("  高强度加密视频：参数在片头二维码里，只能用浏览器插件在 B 站上看");
+    if let Some(strong) = &info.strong {
+        println!(
+            "  高强度加密视频：声音{}，seed {}；用桌面程序播放，或上传 B 站后用浏览器插件看",
+            if strong.audio { "在加密流里" } else if strong.audio_mirror { "频谱翻转" } else { "无" },
+            strong.seed.as_deref().unwrap_or("片头里没有")
+        );
         return Ok(());
     }
     let Some(hint) = &info.hint else {
@@ -190,7 +194,7 @@ fn probe(tools: &Tools, file: &str, json: bool) -> Result<(), String> {
 
 fn scramble(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
     let info = ffmpeg::probe(tools, &args.input)?;
-    if info.hint.is_some() || info.strong {
+    if info.hint.is_some() || info.strong.is_some() {
         return Err("这个视频已经加密过了；要还原请用 vatrix restore".into());
     }
     if args.strong {
@@ -266,8 +270,8 @@ fn scramble(tools: &Tools, args: ScrambleArgs) -> Result<(), String> {
 
 fn restore(tools: &Tools, args: RestoreArgs) -> Result<(), String> {
     let info = ffmpeg::probe(tools, &args.input)?;
-    if info.strong {
-        return Err("这是高强度加密的视频，命令行还原不了；用浏览器插件在 B 站上看".into());
+    if info.strong.is_some() {
+        return Err("这是高强度加密的视频，命令行还原不了；用桌面程序播放，或上传 B 站后用浏览器插件看".into());
     }
     let mut params = JobParams {
         input: args.input,

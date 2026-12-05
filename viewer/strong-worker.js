@@ -14,9 +14,11 @@
 //   clock is the page's playhead: picture that fell behind it is dropped
 //   undecoded (on to the next keyframe), so a page that draws nothing (a
 //   background tab) still gets its sound on time.
-//   source is { kind: 'file', url } or { kind: 'dash', urls, init: 'a-b', index: 'c-d', referrer }
+//   source is { kind: 'file', url } (a fragmented MP4, read whole), { kind: 'mp4', url } (a plain MP4
+//   with its moov up front, read by range: the desktop app's own output) or
+//   { kind: 'dash', urls, init: 'a-b', index: 'c-d', referrer }
 // Messages out: loaded · frame { frame, index, ahead, generation } · audio { index, data, generation } · stats · done · error
-import { parseFragments, parseInit, parseSidx, scanFragments } from './fmp4.js';
+import { boxHeader, parseFragments, parseInit, parseProgressive, parseSidx, scanFragments } from './fmp4.js';
 import { HEIGHT, RS_K, RS_N, RecordReader, WIDTH, correctCarrier, decryptCarrier, deriveKey, readCarrier } from './strong.js';
 
 const FRAMES_OUT = 4;
@@ -104,6 +106,29 @@ async function openSource(source, signal) {
     const fragments = scanFragments(buffer).map((f) => ({ ...f, samples: parseFragments(buffer.slice(f.start, f.end), track) }));
     for (const f of fragments) f.time = f.samples[0].dts / track.timescale;
     return { track, fragments, load: async (f) => buffer.slice(f.start, f.end) };
+  }
+  if (source.kind === 'mp4') {
+    const get = async (from, to, signal) => {
+      const response = await fetch(source.url, { headers: { Range: `bytes=${from}-${to - 1}` }, signal });
+      if (response.status === 416) return new ArrayBuffer(0); // past the end
+      if (!response.ok) throw new Error(`读取视频失败：HTTP ${response.status}`);
+      const buffer = await response.arrayBuffer();
+      // Without Range support the whole file comes back.
+      return response.status === 206 ? buffer : buffer.slice(from, to);
+    };
+    // Top-level boxes one header at a time, up to the moov (up front after +faststart).
+    for (let at = 0; ;) {
+      const head = await get(at, at + 16, signal);
+      if (head.byteLength < 8) throw new Error('视频文件里找不到 moov');
+      const { type, size } = boxHeader(head);
+      if (type === 'moov') {
+        const moov = await get(at, at + size, signal);
+        const track = parseInit(moov);
+        return { track, fragments: parseProgressive(moov, track), load: (f, s) => get(f.start, f.end, s) };
+      }
+      if (size < 8) throw new Error('视频文件里找不到 moov');
+      at += size;
+    }
   }
   // DASH: an init range, a sidx range, then one range per fragment. Mirrors are tried in turn.
   const get = async (range, signal) => {
@@ -233,8 +258,13 @@ function createPlayer({ source, meta, seed }) {
       // keyframe a frame needs is up to a second earlier: start that far back.
       let first = fragments.findLastIndex((f) => f.time <= time - 1 + 1e-6);
       if (first < 0) first = 0;
+      // A fragment can start well before that (a long GOP); its frames up to
+      // there only need decoding, not reading. A little margin for the
+      // platform's timestamp offset (SHIFTS).
+      const readFrom = time - 1.25;
 
       const process = async (frame) => {
+        if (frame.timestamp / 1e6 < readFrom) { frame.close(); return; }
         const raw = Math.round(frame.timestamp / 1e6 * meta.fps) - introFrames;
         if (raw < -SHIFTS.length) { frame.close(); return; } // an intro frame
         // Until a frame has decrypted, failures are the intro's last frames, not damage.
