@@ -75,13 +75,14 @@ function loadSettings(): typeof DEFAULT_SETTINGS {
   try {
     const stored = localStorage.getItem(SETTINGS_KEY);
     // audioMs describes the loaded file, never a preference.
-    let settings = stored ? { ...DEFAULT_SETTINGS, ...JSON.parse(stored), audioMs: 0 } : freshDefaults();
-    if (stored && !localStorage.getItem(STRONG_DEFAULT_KEY)) {
-      // Saved while tiles were the default: switch once. A seed the user chose stays;
-      // the shipped one (never changed) becomes a long random one, as for a new install.
-      // Marked done when these settings are saved (the effect below): this may run twice.
-      settings = { ...settings, strong: true, seed: settings.seed === DEFAULT_SETTINGS.seed ? randomStrongSeed() : settings.seed };
-    }
+    const loaded = stored ? { ...DEFAULT_SETTINGS, ...JSON.parse(stored), audioMs: 0 } : freshDefaults();
+    // Saved while tiles were the default: switch once. A seed the user chose stays;
+    // the shipped one (never changed) becomes a long random one, as for a new install.
+    // Marked done when these settings are saved (the effect below): this may run twice.
+    const settings =
+      stored && !localStorage.getItem(STRONG_DEFAULT_KEY)
+        ? { ...loaded, strong: true, seed: loaded.seed === DEFAULT_SETTINGS.seed ? randomStrongSeed() : loaded.seed }
+        : loaded;
     // Values saved before the sliders may sit between their stops.
     // The tile is fitted to each video instead, see `plan`.
     return { ...settings, margin: snapToRange(settings.margin, MARGIN_RANGE) };
@@ -124,6 +125,51 @@ function decryptSettings(info: VideoInfo, ownSeed: string): Partial<PlanSettings
     // Not in the intro: most likely the user's own upload, so start from their seed.
     seed: hint.seed ?? ownSeed,
   };
+}
+
+/** What to say while a tab's video is missing, unreadable or still being read; null once it is in. */
+function loadingHint(workspace: Workspace, empty: string): string | null {
+  if (!workspace.file) return empty;
+  if (workspace.error) return "这个文件读不了，换一个视频试试";
+  if (!workspace.info) return "正在读取视频…";
+  return null;
+}
+
+/** The encrypt tab's one button, and what to do next. */
+function encryptStep(workspace: Workspace, strong: boolean): { action: Action; hint: string } {
+  const action: Action = { label: "开始加密", tone: "primary", disabled: !workspace.info };
+  const waiting = loadingHint(workspace, "先在左边选择要加密的视频");
+  if (waiting) return { action, hint: waiting };
+  if (strong) return { action, hint: "高强度加密：画面和声音一起加密，上传 B 站。确认设置后点「开始加密」" };
+  return { action, hint: "打乱方块：B 站和 YouTube 都能用。确认设置后点「开始加密」" };
+}
+
+/** How the file to decrypt is described by hand, if it is: as high strength, and whether a usable line is pasted. */
+interface ByHand {
+  manual: boolean;
+  strong: boolean;
+  pasted: boolean;
+}
+
+/** The decrypt tab's one button (exporting, for tile videos only), and what to do next. */
+function decryptStep(workspace: Workspace, byHand: ByHand): { action: Action; hint: string } {
+  const info = workspace.info;
+  const strongVideo = Boolean(info?.strong) || (byHand.manual && byHand.strong);
+  const exportable = Boolean(info?.hint) || (byHand.manual && !byHand.strong);
+  const action: Action = {
+    label: "导出还原",
+    tone: "violet",
+    disabled: !info || !exportable,
+    title: strongVideo ? "高强度加密的视频只能播放，不能导出" : undefined,
+  };
+  const waiting = loadingHint(workspace, "先在左边载入加密过的视频");
+  if (waiting) return { action, hint: waiting };
+  if (byHand.manual && byHand.strong && !byHand.pasted) {
+    return { action, hint: "把发布者给的参数行（Vatrix高强度 salt=…）贴到右边，再填 seed" };
+  }
+  if (strongVideo) return { action, hint: "高强度加密的视频：在左边直接播放，画面和声音实时解密" };
+  if (exportable) return { action, hint: "可以在左边直接播放，或点「导出还原」存成普通视频" };
+  return { action, hint: "这个视频读不到 Vatrix 参数；打乱方块的视频可以在右边打开「手动解密」" };
 }
 
 function App() {
@@ -463,47 +509,13 @@ function App() {
     if (await setJobPaused(paused)) setJob((current) => (current.running ? { ...current, paused } : current));
   }
 
-  // The tab's one button, and what to do next. `info` is the file as probed; the
-  // player gets the decrypt tab's as decrypting takes it (a pasted line as its intro).
+  // `info` is the file as probed; the player gets the decrypt tab's as decrypting
+  // takes it (a pasted line as its intro).
   const info = here.info;
   const shownInfo = tab === "decrypt" ? decryptInfo : info;
   const encryptedFile = Boolean(info?.hint || info?.strong);
-  let action: Action;
-  let hint: string;
-  if (tab === "encrypt") {
-    action = { label: "开始加密", tone: "primary", disabled: !info };
-    hint = !here.file
-      ? "先在左边选择要加密的视频"
-      : here.error
-        ? "这个文件读不了，换一个视频试试"
-        : !info
-          ? "正在读取视频…"
-          : plan.strong
-            ? "高强度加密：画面和声音一起加密，上传 B 站。确认设置后点「开始加密」"
-            : "打乱方块：B 站和 YouTube 都能用。确认设置后点「开始加密」";
-  } else {
-    const strongVideo = Boolean(info?.strong) || (manual && manualStrong);
-    const exportable = Boolean(info?.hint) || (manual && !manualStrong);
-    action = {
-      label: "导出还原",
-      tone: "violet",
-      disabled: !info || !exportable,
-      title: strongVideo ? "高强度加密的视频只能播放，不能导出" : undefined,
-    };
-    hint = !here.file
-      ? "先在左边载入加密过的视频"
-      : here.error
-        ? "这个文件读不了，换一个视频试试"
-        : !info
-          ? "正在读取视频…"
-          : manual && manualStrong && !pasted
-            ? "把发布者给的参数行（Vatrix高强度 salt=…）贴到右边，再填 seed"
-            : strongVideo
-            ? "高强度加密的视频：在左边直接播放，画面和声音实时解密"
-            : exportable
-              ? "可以在左边直接播放，或点「导出还原」存成普通视频"
-              : "这个视频读不到 Vatrix 参数；打乱方块的视频可以在右边打开「手动解密」";
-  }
+  const { action, hint } =
+    tab === "encrypt" ? encryptStep(here, plan.strong) : decryptStep(here, { manual, strong: manualStrong, pasted: Boolean(pasted) });
 
   return (
     <>
