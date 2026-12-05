@@ -3,7 +3,7 @@ import { styled } from "@linaria/react";
 
 import { type EncoderInfo, type PlanPreview, hardwareEncoder, planPreview } from "../ipc";
 import type { Tab } from "./TitleBar";
-import { Badge, Button, Card, CardTitle, Field, Input, Label, Note, Slider, Switch } from "./ui";
+import { Badge, Button, Card, CardTitle, Field, Input, Label, Note, Slider, Switch, TextArea } from "./ui";
 
 /** The values the sliders offer; every one of them is valid for the core (even, margin ≤ 98). */
 export const TILE_RANGE = { min: 16, max: 256, step: 16 };
@@ -303,9 +303,10 @@ export function PlanPanel({
         {kindSwitch}
         <Field>
           <Label>参数行</Label>
-          <Input
-            type="text"
+          {/* Several lines kept as pasted: a line break is where a seed at the end of a line stops. */}
+          <TextArea
             spellCheck={false}
+            rows={3}
             placeholder="Vatrix高强度 salt=… codec=… fps=30"
             value={manualLine}
             onChange={(e) => onManualLine(e.currentTarget.value)}

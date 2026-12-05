@@ -25,6 +25,13 @@ test('a seed given goes in the line; the line is found inside a longer descripti
   assert.equal(meta.salt, SALT);
 });
 
+test('a seed ends where the line or a bracket does, not in the words after it', () => {
+  const line = strongLine({ salt: SALT, codec: 'avc1.640028', fps: 30, audio: true, audioMirror: false, seed: '999' });
+  // What the app's 复制观看参数 gives: the line, then a sentence on the next line.
+  assert.equal(strongMeta(`${line}\n装好 Vatrix 浏览器插件后在 B 站登录观看`).seed, '999');
+  assert.equal(strongMeta(`${strongLine({ salt: SALT, codec: 'avc1.640028', fps: 30, audio: true, audioMirror: false })}\nseed：12345（只发给要看的人）`).seed, '12345');
+});
+
 test('text without the line is not a high-strength video', () => {
   assert.equal(strongMeta('Vatrix 原始宽1920 高1080 tile 40'), null);
   assert.equal(strongMeta(''), null);

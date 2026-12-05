@@ -90,6 +90,34 @@ export const Input = styled.input`
   }
 `;
 
+/** Input's look for text that may hold line breaks, kept as typed or pasted. */
+export const TextArea = styled.textarea`
+  width: 100%;
+  min-width: 0;
+  min-height: 60px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
+  background: var(--well);
+  box-shadow: var(--well-shadow);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  word-break: break-all;
+  transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+
+  &:hover {
+    border-color: var(--border-hover);
+  }
+
+  &:focus-visible {
+    border-color: var(--accent);
+    box-shadow: var(--well-shadow), 0 0 0 3px var(--accent-soft);
+  }
+`;
+
 /** A labelled control stacked vertically. */
 export const Field = styled.label`
   display: flex;

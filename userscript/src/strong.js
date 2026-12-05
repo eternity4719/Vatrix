@@ -13,7 +13,8 @@
  */
 
 const STRONG_MARK = /Vatrix\s*高强度\s+salt\s*[:：=]\s*([0-9a-f]{32})\s+codec\s*[:：=]\s*(avc1\.[0-9a-f]{6})\s+fps\s*[:：=]\s*([0-9]+)/iu;
-const STRONG_SEED = /\bseed\s*[:：=]\s*([^\s，,；;]+)/iu;
+/** A seed is one word: it ends at white space or punctuation that cannot be part of it (`seed：123（…）`). */
+const STRONG_SEED = /\bseed\s*[:：=]\s*([^\s，,；;。（）()【】「」]+)/iu;
 const STRONG_AUDIO = /\baudio\s*[:：=]\s*opus\b/iu;
 /** The upload's own track is the spectrum-mirrored sound (the sound was not put in the stream). */
 const STRONG_MIRROR = /\baudio\s*[:：=]\s*mirror\b/iu;

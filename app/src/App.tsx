@@ -373,9 +373,9 @@ function App() {
       : "salt" in result
         ? // High strength: the intro carries everything but, perhaps, the seed; the line
           // (for the description) carries the same, for when the intro is cut or unreadable.
+          // A private seed stays out: the whole text may well be pasted into a description.
           `${strongLine({ ...result, audioMirror: result.audio_mirror, seed: jobPlan.seedInIntro ? jobPlan.seed : null })}\n` +
-          `装好 Vatrix 浏览器插件后在 B 站登录观看${jobPlan.seedInIntro ? "，打开就能看" : ""}；片头读不到时插件和桌面程序都认上面这一行` +
-          (jobPlan.seedInIntro ? "" : `\nseed：${jobPlan.seed}（只发给要看的人，别贴进简介）`)
+          `装好 Vatrix 浏览器插件后在 B 站登录观看${jobPlan.seedInIntro ? "，打开就能看" : "，seed 另外发给要看的人"}；片头读不到时插件和桌面程序都认上面这一行`
         : shareText({
             ...jobPlan,
             invert: jobPlan.invert && !result.invert_off_for_hdr,
