@@ -526,13 +526,18 @@ export function SourcePanel({ tab, notice, file, info, error, job, outputOffset,
   running.current = job.running;
   // Files left out of the last drop, which loads only its first.
   const [skipped, setSkipped] = useState(0);
+  // A drop while this tab's job runs: said, not silently ignored; forgotten when the job ends.
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    if (!job.running) setRefused(false);
+  }, [job.running]);
 
   useEffect(() => {
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
       switch (event.payload.type) {
         case "enter":
         case "over":
-          setDragging(!running.current);
+          setDragging(true);
           break;
         case "leave":
           setDragging(false);
@@ -540,7 +545,11 @@ export function SourcePanel({ tab, notice, file, info, error, job, outputOffset,
         case "drop": {
           setDragging(false);
           const [first, ...rest] = event.payload.paths;
-          if (running.current || !first) break;
+          if (!first) break;
+          if (running.current) {
+            setRefused(true);
+            break;
+          }
           onFile(first);
           setSkipped(rest.length);
           break;
@@ -586,7 +595,7 @@ export function SourcePanel({ tab, notice, file, info, error, job, outputOffset,
 
   return (
     <Loaded>
-      {dragging && <Overlay>松开以更换视频</Overlay>}
+      {dragging && <Overlay>{job.running ? "任务进行中，等它结束再换视频" : "松开以更换视频"}</Overlay>}
       <FileHeader>
         <div className="names">
           <div className="name" title={name}>
@@ -625,6 +634,7 @@ export function SourcePanel({ tab, notice, file, info, error, job, outputOffset,
         </Badges>
       )}
       {notice && <Note>{notice}</Note>}
+      {refused && <Note>这个视频还在处理，拖进来的没有载入；等任务结束再换。</Note>}
       {error && <Note data-tone="error">{error}</Note>}
       {skipped > 0 && <Note data-tone="muted">一次只处理一个视频，已载入第一个，另外 {skipped} 个没有载入。</Note>}
 
