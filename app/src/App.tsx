@@ -3,7 +3,7 @@ import { styled } from "@linaria/react";
 
 import { ActionBar, type JobState } from "./components/ActionBar";
 import { PixelField } from "./components/PixelField";
-import { MARGIN_RANGE, PlanPanel, type PlanSettings, snapToRange, tileStops } from "./components/PlanPanel";
+import { MARGIN_RANGE, PlanPanel, type PlanSettings, randomStrongSeed, snapToRange, tileStops } from "./components/PlanPanel";
 import { nearestStop } from "./components/ui";
 import { SourcePanel } from "./components/SourcePanel";
 import { TitleBar } from "./components/TitleBar";
@@ -58,18 +58,34 @@ const INTRO_SECONDS = 1;
 // v3: tile defaulted to 32 then; values saved under an older key would have hidden that.
 // Since then (default 40) a saved tile is fitted to each video, so the key stays.
 const SETTINGS_KEY = "vatrix.settings.v3";
+/** Set once settings saved before high strength became the default have been switched to it. */
+const STRONG_DEFAULT_KEY = "vatrix.strong-default.v1";
 const DEFAULT_SETTINGS: PlanSettings & { outputDir: string } = defaultSettings;
+
+/**
+ * The shipped defaults, with a seed of their own: high strength is on by
+ * default and wants a long random seed, not the short shipped number.
+ */
+function freshDefaults(): typeof DEFAULT_SETTINGS {
+  return { ...DEFAULT_SETTINGS, seed: randomStrongSeed() };
+}
 
 function loadSettings(): typeof DEFAULT_SETTINGS {
   try {
     const stored = localStorage.getItem(SETTINGS_KEY);
     // audioMs describes the loaded file, never a preference.
-    const settings = stored ? { ...DEFAULT_SETTINGS, ...JSON.parse(stored), audioMs: 0 } : DEFAULT_SETTINGS;
+    let settings = stored ? { ...DEFAULT_SETTINGS, ...JSON.parse(stored), audioMs: 0 } : freshDefaults();
+    if (stored && !localStorage.getItem(STRONG_DEFAULT_KEY)) {
+      // Saved while tiles were the default: switch once. A seed the user chose stays;
+      // the shipped one (never changed) becomes a long random one, as for a new install.
+      // Marked done when these settings are saved (the effect below): this may run twice.
+      settings = { ...settings, strong: true, seed: settings.seed === DEFAULT_SETTINGS.seed ? randomStrongSeed() : settings.seed };
+    }
     // Values saved before the sliders may sit between their stops.
     // The tile is fitted to each video instead, see `plan`.
     return { ...settings, margin: snapToRange(settings.margin, MARGIN_RANGE) };
   } catch {
-    return DEFAULT_SETTINGS;
+    return freshDefaults();
   }
 }
 
@@ -153,6 +169,7 @@ function App() {
 
   useEffect(() => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    localStorage.setItem(STRONG_DEFAULT_KEY, "1");
   }, [settings]);
 
   // Probing a scrambled file reads its intro and takes longer than a plain one:
@@ -324,17 +341,16 @@ function App() {
 
   /** Back to the shipped settings, keeping the output folder. Asks first: the seed goes too. */
   async function resetSettings() {
-    const seedLine =
-      settings.seed === DEFAULT_SETTINGS.seed
-        ? ""
-        : `\n\n现在的 seed 是：${settings.seed}\n用它加密过的视频要用它才能解密，没记下的话先复制保存。`;
-    const reset = await ask(`除了输出目录，所有参数都换回默认值，seed 也会变回默认的 ${DEFAULT_SETTINGS.seed}。${seedLine}`, {
-      title: "恢复默认设置？",
-      kind: "warning",
-      okLabel: "恢复默认",
-      cancelLabel: "取消",
-    });
-    if (reset) setSettings((current) => ({ ...DEFAULT_SETTINGS, outputDir: current.outputDir }));
+    const reset = await ask(
+      `除了输出目录，所有参数都换回默认值，seed 会换成新的随机数。\n\n现在的 seed 是：${settings.seed}\n用它加密过、片头里又没写 seed 的视频要用它才能解密，没记下的话先复制保存。`,
+      {
+        title: "恢复默认设置？",
+        kind: "warning",
+        okLabel: "恢复默认",
+        cancelLabel: "取消",
+      },
+    );
+    if (reset) setSettings((current) => ({ ...freshDefaults(), outputDir: current.outputDir }));
   }
 
   /** An edit in the panel goes to whoever owns the value: the file or the saved settings. */

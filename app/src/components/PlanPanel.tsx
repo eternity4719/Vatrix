@@ -157,7 +157,7 @@ export interface PlanSettings {
  * Thirty-eight random digits (~126 bits), the first never 0: the seed for a
  * high-strength upload, still a number the intro QR can carry.
  */
-function randomStrongSeed(): string {
+export function randomStrongSeed(): string {
   const digits: number[] = [];
   while (digits.length < 38) {
     for (const byte of crypto.getRandomValues(new Uint8Array(64))) {

@@ -12,6 +12,6 @@
   "audio": true,
   "audioMs": 0,
   "autoIntro": true,
-  "strong": false,
+  "strong": true,
   "strongAudio": true
 }
